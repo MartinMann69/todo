@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Todo</title>
+  <meta name="description" content="Chores and to-dos with flexible repeating schedules.">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    // Apply theme before first paint to avoid a flash.
+    try {
+      var s = JSON.parse(localStorage.getItem('todo.v1') || '{}').settings || {};
+      if (s.theme && s.theme !== 'auto') document.documentElement.dataset.theme = s.theme;
+    } catch (e) {}
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-text">
+      <h1 id="viewTitle">Today</h1>
+      <p id="viewSubtitle"></p>
+    </div>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings" data-i18n-aria="settings">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94c0-.32-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.67 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.31-.08.63-.08.94s.02.63.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.38.3.6.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.5.42h3.84c.25 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z"/></svg>
+    </button>
+  </header>
+
+  <div id="toolbar" class="toolbar" hidden>
+    <input id="searchInput" type="search" placeholder="Search" data-i18n-ph="search" autocomplete="off">
+    <div id="catChips" class="chips"></div>
+  </div>
+
+  <main id="list" class="list" aria-live="polite"></main>
+
+  <button id="addBtn" class="fab" aria-label="New task" data-i18n-aria="newTask">
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+  </button>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-view="today" class="active">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm0 16H5V9h14v11ZM7 11h5v5H7z"/></svg>
+      <span data-i18n="today">Today</span><b class="badge" id="badge-today" hidden></b>
+    </button>
+    <button data-view="overdue">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7Z"/></svg>
+      <span data-i18n="overdue">Overdue</span><b class="badge danger" id="badge-overdue" hidden></b>
+    </button>
+    <button data-view="upcoming">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>
+      <span data-i18n="upcoming">Upcoming</span>
+    </button>
+    <button data-view="all">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3zm4 0h14v2H7zM3 11h2v2H3zm4 0h14v2H7zm-4 6h2v2H3zm4 0h14v2H7z"/></svg>
+      <span data-i18n="all">All</span>
+    </button>
+  </nav>
+
+  <!-- Task editor -->
+  <dialog id="taskDialog" class="sheet">
+    <form id="taskForm" method="dialog" novalidate>
+      <div class="sheet-head">
+        <button type="button" class="text-btn" data-close data-i18n="cancel">Cancel</button>
+        <h2 id="taskDialogTitle">New task</h2>
+        <button type="submit" class="text-btn strong" data-i18n="save">Save</button>
+      </div>
+
+      <div class="sheet-body">
+        <div id="quickActions" class="quick-actions" hidden>
+          <button type="button" data-action="done" class="qa qa-done"><span>✓</span> <span data-i18n="markDone">Done</span></button>
+          <button type="button" data-action="skip" class="qa"><span>⤼</span> <span data-i18n="skip">Skip</span></button>
+          <button type="button" data-action="postpone" class="qa"><span>→</span> <span data-i18n="postpone">Tomorrow</span></button>
+        </div>
+
+        <label class="field">
+          <span data-i18n="title">Title</span>
+          <input id="fTitle" required maxlength="200" data-i18n-ph="titlePh" autocomplete="off" enterkeyhint="done">
+        </label>
+
+        <div class="field-row">
+          <label class="field grow">
+            <span data-i18n="category">Category</span>
+            <input id="fCategory" list="catList" maxlength="40" data-i18n-ph="categoryPh" autocomplete="off">
+            <datalist id="catList"></datalist>
+          </label>
+          <label class="field">
+            <span data-i18n="priority">Priority</span>
+            <select id="fPriority">
+              <option value="0" data-i18n="low">Low</option>
+              <option value="1" data-i18n="normal" selected>Normal</option>
+              <option value="2" data-i18n="high">High</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span data-i18n="repeat">Repeat</span>
+          <select id="fPreset">
+            <option value="once" data-i18n="p_once">Once</option>
+            <option value="daily" data-i18n="p_daily">Daily</option>
+            <option value="weekdays" data-i18n="p_weekdays">Weekdays</option>
+            <option value="weekends" data-i18n="p_weekends">Weekends</option>
+            <option value="weekly" data-i18n="p_weekly">Weekly</option>
+            <option value="biweekly" data-i18n="p_biweekly">Every 2 weeks</option>
+            <option value="monthly" data-i18n="p_monthly">Monthly</option>
+            <option value="quarterly" data-i18n="p_quarterly">Every 3 months</option>
+            <option value="halfyearly" data-i18n="p_halfyearly">Every 6 months</option>
+            <option value="yearly" data-i18n="p_yearly">Yearly</option>
+            <option value="custom" data-i18n="p_custom">Custom…</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span id="fStartLabel" data-i18n="date">Date</span>
+          <input id="fStart" type="date">
+          <small id="fStartHint" class="hint" data-i18n="dateHint">Leave empty for "anytime"</small>
+        </label>
+
+        <div id="recurBox" class="recur" hidden>
+          <div class="recur-row">
+            <span data-i18n="every">Every</span>
+            <input id="fEvery" type="number" min="1" max="999" value="1" inputmode="numeric">
+            <select id="fUnit">
+              <option value="day"></option>
+              <option value="week"></option>
+              <option value="month"></option>
+              <option value="year"></option>
+            </select>
+          </div>
+
+          <div id="weekBox" class="weekdays" role="group"></div>
+
+          <div id="monthBox" class="radio-list">
+            <label><input type="radio" name="monthMode" value="day" checked> <span id="mmDay"></span></label>
+            <label><input type="radio" name="monthMode" value="nth"> <span id="mmNth"></span></label>
+            <label id="mmLastWdWrap"><input type="radio" name="monthMode" value="lastwd"> <span id="mmLastWd"></span></label>
+            <label><input type="radio" name="monthMode" value="last"> <span id="mmLast"></span></label>
+          </div>
+
+          <label class="check-row">
+            <input id="fFromDone" type="checkbox">
+            <span>
+              <span data-i18n="fromDone">Count from when I finish it</span>
+              <small class="hint" data-i18n="fromDoneHint"></small>
+            </span>
+          </label>
+
+          <div class="ends">
+            <span data-i18n="ends">Ends</span>
+            <select id="fEndType">
+              <option value="never" data-i18n="never">Never</option>
+              <option value="date" data-i18n="onDate">On date</option>
+              <option value="count" data-i18n="afterCount">After number of times</option>
+            </select>
+            <input id="fEndDate" type="date" hidden>
+            <input id="fEndCount" type="number" min="1" max="9999" value="10" inputmode="numeric" hidden>
+          </div>
+
+          <p id="recurSummary" class="summary"></p>
+        </div>
+
+        <label class="field" id="fDueWrap" hidden>
+          <span data-i18n="nextDue">Next due</span>
+          <input id="fDue" type="date">
+        </label>
+
+        <label class="field">
+          <span data-i18n="notes">Notes</span>
+          <textarea id="fNotes" rows="3" maxlength="2000"></textarea>
+        </label>
+
+        <div id="historyBox" class="history" hidden>
+          <h3 data-i18n="history">History</h3>
+          <ul id="historyList"></ul>
+        </div>
+
+        <button type="button" id="deleteBtn" class="danger-btn" hidden data-i18n="delete">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settingsDialog" class="sheet">
+    <div class="sheet-head">
+      <span></span>
+      <h2 data-i18n="settings">Settings</h2>
+      <button type="button" class="text-btn strong" data-close data-i18n="close">Close</button>
+    </div>
+    <div class="sheet-body">
+      <label class="field">
+        <span data-i18n="language">Language</span>
+        <select id="sLang">
+          <option value="auto" data-i18n="auto">Automatic</option>
+          <option value="en">English</option>
+          <option value="de">Deutsch</option>
+        </select>
+      </label>
+      <label class="field">
+        <span data-i18n="theme">Theme</span>
+        <select id="sTheme">
+          <option value="auto" data-i18n="auto">Automatic</option>
+          <option value="light" data-i18n="light">Light</option>
+          <option value="dark" data-i18n="dark">Dark</option>
+        </select>
+      </label>
+      <label class="check-row">
+        <input id="sOverdueInToday" type="checkbox">
+        <span data-i18n="overdueInToday">Show overdue tasks in Today</span>
+      </label>
+
+      <button type="button" id="installBtn" class="btn" hidden data-i18n="install">Install app</button>
+
+      <h3 data-i18n="data">Data</h3>
+      <p class="hint" data-i18n="storageNote"></p>
+      <div class="btn-row">
+        <button type="button" id="exportBtn" class="btn" data-i18n="export">Export backup</button>
+        <button type="button" id="importBtn" class="btn" data-i18n="import">Import backup</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <button type="button" id="wipeBtn" class="danger-btn" data-i18n="wipe">Delete all data</button>
+      <p class="hint version">v<span id="appVersion"></span></p>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toastMsg"></span>
+    <button id="toastUndo" type="button" data-i18n="undo">Undo</button>
+  </div>
+</body>
+</html>

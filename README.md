@@ -1,1 +1,46 @@
-# todo
+# Todo – Chores & Tasks
+
+A small to-do app for chores and one-off tasks, in English and German.
+It is an installable web app (PWA): open it in Chrome on your phone and choose **Install app** / **Add to Home screen**.
+
+## Features
+
+- **Repeat options**: once (with or without a date), daily, weekdays, weekends, weekly, every 2 weeks,
+  monthly, every 3 / 6 months, yearly, or custom:
+  - every *N* days / weeks / months / years
+  - weekly on any set of weekdays (e.g. Mon + Thu every 2 weeks)
+  - monthly on a day number, on the *n*th weekday (2nd Tuesday), on the last weekday (last Friday) or on the last day of the month
+  - **count from completion** (e.g. "change bedsheets 14 days after I last did it")
+  - ends never, on a date, or after *N* times
+- **Unfinished tasks carry over**: anything not done stays in **Overdue** (red, at the top of *Today*, plus its own tab)
+  until you do it. A repeating task only ever appears **once** — missed occurrences are collapsed and shown as "missed 3×".
+  When you finally complete it, the next due date jumps to the next future occurrence.
+- **Skip** an occurrence, **move to tomorrow**, or change the next due date by hand.
+- Tabs: Today · Overdue · Upcoming · All (with search and category filter).
+- Categories, priorities, notes, history per task, undo for every action.
+- Light / dark mode, works offline, data stays on your device (export / import a backup in Settings).
+
+## Publish with GitHub Pages
+
+1. Merge this into `main` and push.
+2. On GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch**, branch `main`, folder `/ (root)`.
+3. After a minute the app is live at `https://<your-user>.github.io/todo/`.
+4. Open that URL in Chrome on your phone → menu **⋮ → Install app**.
+
+## Run locally
+
+Any static file server works, for example:
+
+```sh
+python -m http.server 8765
+```
+
+Then open http://localhost:8765.
+
+## Files
+
+- `index.html`, `styles.css` – UI
+- `js/app.js` – app logic and rendering
+- `js/schedule.js` – date and repeat calculations
+- `js/i18n.js` – English and German texts
+- `sw.js`, `manifest.webmanifest`, `icons/` – installable / offline support
