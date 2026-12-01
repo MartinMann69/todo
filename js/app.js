@@ -1,9 +1,9 @@
 import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const KEY = 'todo.v1';
-const DEFAULT_SETTINGS = { lang: 'auto', theme: 'auto', overdueInToday: true, collapsed: ['finished'] };
+const DEFAULT_SETTINGS = { lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, collapsed: ['finished'] };
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -27,6 +27,9 @@ function normalize(d) {
   for (const x of d.tasks) {
     x.history = Array.isArray(x.history) ? x.history : [];
     x.priority = Number.isInteger(x.priority) ? x.priority : 1;
+    x.checklist = (Array.isArray(x.checklist) ? x.checklist : [])
+      .filter((c) => c && typeof c.text === 'string' && c.text.trim())
+      .map((c) => ({ id: String(c.id || uid()), text: c.text, done: !!c.done }));
   }
   return d;
 }
@@ -139,14 +142,21 @@ function finish(x) {
 /** Mark done (or skip) — the next due date jumps to the next future occurrence. */
 function complete(x, action = 'done') {
   const undo = withUndo(x, () => {
-    x.history.unshift({ date: today, action, due: x.due || null });
+    // Remember which checklist items were ticked so "Done today" can restore them.
+    const checks = x.checklist.filter((c) => c.done).map((c) => c.id);
+    x.history.unshift({ date: today, action, due: x.due || null, checks });
     x.history = x.history.slice(0, 100);
     if (action === 'done') x.lastDone = today;
     if (!x.repeat) { finish(x); return; }
     x.count = (x.count || 0) + 1;
     const r = x.repeat;
     const next = r.endType === 'count' && x.count >= r.endCount ? null : S.dueAfter(x, today, action);
-    if (next) x.due = next; else finish(x);
+    if (next) {
+      x.due = next;
+      x.checklist.forEach((c) => { c.done = false; }); // fresh checklist for the next time
+    } else {
+      finish(x);
+    }
   });
 
   let msg;
@@ -165,6 +175,7 @@ function uncomplete(x) {
     x.history.shift();
     x.due = h.due;
     if (x.repeat) x.count = Math.max(0, (x.count || 0) - 1);
+    if (Array.isArray(h.checks)) x.checklist.forEach((c) => { c.done = h.checks.includes(c.id); });
     x.lastDone = (x.history.find((e) => e.action === 'done') || {}).date || null;
   }
   x.done = false;
@@ -242,15 +253,35 @@ function itemHTML(x, ctx) {
   if (x.repeat) meta.push(`<span>↻ ${esc(describe(x))}</span>`);
   if (x.repeat && x.lastDone && ctx !== 'done') meta.push(`<span>${esc(t('lastDone', { d: rel(x.lastDone) }))}</span>`);
 
+  // Checklist: progress chip that expands the items inline (not for "Done today",
+  // where a repeating task's checklist has already been reset for next time).
+  const cl = x.checklist;
+  let sub = '';
+  if (cl.length && ctx !== 'done') {
+    const n = cl.filter((c) => c.done).length;
+    const open = !!x.clOpen;
+    meta.unshift(`<button type="button" class="cl-toggle${n === cl.length ? ' full' : ''}" aria-expanded="${open}"
+      aria-label="${esc(t('checklist'))} ${n}/${cl.length}">☑ ${n}/${cl.length} <span class="caret">${open ? '▴' : '▾'}</span></button>`);
+    if (open) {
+      sub = `<ul class="sub">${cl.map((c) => `<li>
+        <button type="button" class="sub-item${c.done ? ' on' : ''}" data-item="${esc(c.id)}" role="checkbox" aria-checked="${c.done}">
+          <span class="box"></span><span class="txt">${esc(c.text)}</span>
+        </button></li>`).join('')}</ul>`;
+    }
+  }
+
   const note = x.notes ? `<div class="t-notes">${esc(x.notes.split('\n')[0])}</div>` : '';
   const flag = x.priority === 2 ? '<span class="prio-flag">!</span>' : '';
 
   return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}">
     <button class="check" aria-label="${esc(t(checked ? 'undo' : 'markDone'))}"></button>
-    <div class="body" role="button" tabindex="0">
-      <div class="t-title">${flag}${esc(x.title)}</div>
+    <div class="body">
+      <div class="t-main" role="button" tabindex="0">
+        <div class="t-title">${flag}${esc(x.title)}</div>
+        ${note}
+      </div>
       ${meta.length ? `<div class="t-meta">${meta.join('')}</div>` : ''}
-      ${note}
+      ${sub}
     </div>
   </li>`;
 }
@@ -328,7 +359,8 @@ function render() {
     renderCategoryChips();
     const q = search.trim().toLowerCase();
     const match = (x) => (!catFilter || x.category === catFilter)
-      && (!q || [x.title, x.notes, x.category].some((v) => (v || '').toLowerCase().includes(q)));
+      && (!q || [x.title, x.notes, x.category, ...x.checklist.map((c) => c.text)]
+        .some((v) => (v || '').toLowerCase().includes(q)));
     const act = c.active.filter(match).sort(byPrioTitle);
     const fin = c.finished.filter(match);
     sub = t('taskCount', { n: c.active.length });
@@ -384,6 +416,14 @@ $('#list').addEventListener('click', (e) => {
   if (!li) return;
   const x = find(li.dataset.id);
   if (!x) return;
+  const item = e.target.closest('.sub-item');
+  if (item) { toggleChecklistItem(x, item.dataset.item); return; }
+  if (e.target.closest('.cl-toggle')) {
+    x.clOpen = !x.clOpen;
+    save();
+    renderKeepFocus(`.task[data-id="${CSS.escape(x.id)}"] .cl-toggle`);
+    return;
+  }
   if (e.target.closest('.check')) {
     if (li.dataset.ctx === 'done' || x.done) uncomplete(x);
     else complete(x, 'done');
@@ -392,8 +432,37 @@ $('#list').addEventListener('click', (e) => {
   }
 });
 
+/** Re-render the list and put keyboard focus back on the same control. */
+function renderKeepFocus(sel) {
+  render();
+  const el = $(sel);
+  if (el) el.focus();
+}
+
+let autoTimer = null; // pending auto-complete after the last checklist item was ticked
+const cancelAutoComplete = () => { clearTimeout(autoTimer); autoTimer = null; };
+
+/** Tick an item from the list. Ticking the last open item can complete the whole task. */
+function toggleChecklistItem(x, itemId) {
+  const c = x.checklist.find((i) => i.id === itemId);
+  if (!c) return;
+  c.done = !c.done;
+  save();
+  cancelAutoComplete();
+  renderKeepFocus(`.task[data-id="${CSS.escape(x.id)}"] .sub-item[data-item="${CSS.escape(itemId)}"]`);
+  if (c.done && !x.done && db.settings.autoComplete && x.checklist.every((i) => i.done)) {
+    // Let the tick show for a moment before the task slides away.
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      // Re-check: the user may have unticked, undone, deleted or opened the editor meanwhile.
+      if (dlg.open) return;
+      if (db.tasks.includes(x) && !x.done && x.checklist.length && x.checklist.every((i) => i.done)) complete(x, 'done');
+    }, 350);
+  }
+}
+
 $('#list').addEventListener('keydown', (e) => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.body')) {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.t-main')) {
     e.preventDefault();
     const x = find(e.target.closest('.task').dataset.id);
     if (x) openEditor(x);
@@ -427,6 +496,78 @@ const F = {
 };
 let editing = null;
 let weekdays = new Set();
+let draft = []; // working copy of the checklist while the editor is open
+
+/* ----- checklist editor ----- */
+
+function renderDraft() {
+  $('#clList').innerHTML = draft.map((c, i) => `<li data-i="${i}">
+      <input type="checkbox" class="cl-done"${c.done ? ' checked' : ''} aria-label="${esc(t('markDone'))}">
+      <input class="cl-text" value="${esc(c.text)}" maxlength="200" enterkeyhint="next" aria-label="${esc(t('checklist'))} ${i + 1}">
+      <button type="button" class="cl-btn cl-up" aria-label="${esc(t('moveUp'))}"${i === 0 ? ' disabled' : ''}>↑</button>
+      <button type="button" class="cl-btn cl-del" aria-label="${esc(t('removeItem'))}">×</button>
+    </li>`).join('');
+  updateChecklistHint();
+}
+
+function updateChecklistHint() {
+  $('#clHint').hidden = !(draft.length && F.preset.value !== 'once');
+}
+
+/** Add one item per line; strips list markers like "- ", "• " or "[ ]" from pasted lists. */
+function addDraftItems(text) {
+  const lines = String(text).split(/\r?\n/)
+    .map((s) => s.trim().replace(/^(?:(?:[-*•]|\[[ xX]?\])\s*)+/, '').trim())
+    .filter(Boolean);
+  for (const line of lines) draft.push({ id: uid(), text: line.slice(0, 200), done: false });
+  return lines.length;
+}
+
+function addFromInput() {
+  const input = $('#clNew');
+  if (addDraftItems(input.value)) renderDraft();
+  input.value = '';
+  input.focus();
+}
+
+$('#clNew').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); addFromInput(); }
+});
+$('#clNew').addEventListener('paste', (e) => {
+  const text = (e.clipboardData || window.clipboardData).getData('text');
+  if (/\n/.test(text)) { e.preventDefault(); addDraftItems(text); renderDraft(); $('#clNew').focus(); }
+});
+$('#clAddBtn').addEventListener('click', addFromInput);
+
+$('#clList').addEventListener('input', (e) => {
+  const li = e.target.closest('li');
+  if (li && e.target.matches('.cl-text')) draft[+li.dataset.i].text = e.target.value;
+});
+$('#clList').addEventListener('change', (e) => {
+  const li = e.target.closest('li');
+  if (li && e.target.matches('.cl-done')) draft[+li.dataset.i].done = e.target.checked;
+});
+$('#clList').addEventListener('click', (e) => {
+  const li = e.target.closest('li');
+  if (!li) return;
+  const i = +li.dataset.i;
+  if (e.target.closest('.cl-del')) {
+    draft.splice(i, 1);
+    renderDraft();
+    // Keep keyboard focus nearby: the item that moved into this spot, or the add field.
+    const next = $(`#clList li[data-i="${Math.min(i, draft.length - 1)}"] .cl-text`);
+    (next || $('#clNew')).focus();
+  } else if (e.target.closest('.cl-up') && i > 0) {
+    [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]];
+    renderDraft();
+    // Follow the moved item so repeated presses keep moving it up.
+    $(`#clList li[data-i="${i - 1}"] ${i - 1 === 0 ? '.cl-text' : '.cl-up'}`).focus();
+  }
+});
+$('#clList').addEventListener('keydown', (e) => {
+  // Enter in an item jumps to the "add item" field instead of submitting the form.
+  if (e.key === 'Enter' && e.target.matches('.cl-text')) { e.preventDefault(); $('#clNew').focus(); }
+});
 
 function buildWeekdayButtons() {
   $('#weekBox').innerHTML = [1, 2, 3, 4, 5, 6, 7]
@@ -508,6 +649,7 @@ function updateFormUI() {
   $('#fStartHint').hidden = !once;
   $('#fStartLabel').textContent = t(once ? 'date' : (F.fromDone.checked ? 'firstTime' : 'startsOn'));
   F.start.required = !once;
+  updateChecklistHint();
 
   if (once) return;
   if (!start) F.start.value = today;
@@ -551,6 +693,7 @@ function updateFormUI() {
 }
 
 function openEditor(x = null) {
+  cancelAutoComplete(); // never complete a task behind the open editor
   editing = x;
   const r = x && x.repeat;
   $('#taskDialogTitle').textContent = t(x ? 'editTask' : 'newTask');
@@ -571,6 +714,9 @@ function openEditor(x = null) {
   F.endDate.value = r && r.endDate ? r.endDate : '';
   F.endCount.value = r && r.endCount ? r.endCount : 10;
   F.preset.value = detectPreset(r, x && x.start);
+  draft = clone(x ? x.checklist : []);
+  $('#clNew').value = '';
+  renderDraft();
 
   const active = x && !x.done;
   $('#quickActions').hidden = !active;
@@ -605,6 +751,13 @@ function saveEditor() {
   if (repeat && !start) { toast(t('needDate')); return; }
   if (repeat && repeat.unit === 'week' && !repeat.fromDone && !repeat.weekdays.length) { toast(t('needWeekday')); return; }
 
+  // Text still sitting in the "add item" field counts too — it's easy to forget pressing Enter.
+  addDraftItems($('#clNew').value);
+  $('#clNew').value = '';
+  const checklist = draft
+    .map((c) => ({ id: c.id, text: c.text.trim().slice(0, 200), done: !!c.done }))
+    .filter((c) => c.text);
+
   const isNew = !editing;
   const x = editing || { id: uid(), created: today, history: [], count: 0 };
   const oldPattern = isNew ? null : patternKey(x.repeat, x.start);
@@ -615,6 +768,7 @@ function saveEditor() {
     category: F.category.value.trim(),
     priority: parseInt(F.priority.value, 10),
     notes: F.notes.value.trim(),
+    checklist,
     repeat,
     start,
   });
@@ -699,11 +853,13 @@ $('#settingsBtn').addEventListener('click', () => {
   $('#sLang').value = db.settings.lang;
   $('#sTheme').value = db.settings.theme;
   $('#sOverdueInToday').checked = db.settings.overdueInToday;
+  $('#sAutoComplete').checked = db.settings.autoComplete;
   sdlg.showModal();
 });
 $('#sLang').addEventListener('change', (e) => { db.settings.lang = e.target.value; save(); applyLanguage(); render(); });
 $('#sTheme').addEventListener('change', (e) => { db.settings.theme = e.target.value; save(); applyTheme(); });
 $('#sOverdueInToday').addEventListener('change', (e) => { db.settings.overdueInToday = e.target.checked; save(); render(); });
+$('#sAutoComplete').addEventListener('change', (e) => { db.settings.autoComplete = e.target.checked; save(); });
 
 $('#exportBtn').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });

@@ -168,6 +168,16 @@
           <input id="fDue" type="date">
         </label>
 
+        <div class="field checklist-field">
+          <span data-i18n="checklist">Checklist</span>
+          <ul id="clList" class="cl-edit"></ul>
+          <div class="cl-add">
+            <input id="clNew" maxlength="200" data-i18n-ph="addItem" autocomplete="off" enterkeyhint="enter">
+            <button type="button" id="clAddBtn" class="cl-add-btn" aria-label="Add item" data-i18n-aria="addItem">+</button>
+          </div>
+          <small id="clHint" class="hint" data-i18n="clResetHint" hidden></small>
+        </div>
+
         <label class="field">
           <span data-i18n="notes">Notes</span>
           <textarea id="fNotes" rows="3" maxlength="2000"></textarea>
@@ -210,6 +220,10 @@
       <label class="check-row">
         <input id="sOverdueInToday" type="checkbox">
         <span data-i18n="overdueInToday">Show overdue tasks in Today</span>
+      </label>
+      <label class="check-row">
+        <input id="sAutoComplete" type="checkbox">
+        <span data-i18n="autoComplete">Complete a task when all checklist items are ticked</span>
       </label>
 
       <button type="button" id="installBtn" class="btn" hidden data-i18n="install">Install app</button>

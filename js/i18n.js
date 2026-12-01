@@ -48,6 +48,9 @@ export const STR = {
     importOk: 'Imported {n} tasks', importFail: 'That file could not be read',
     wipeConfirm: 'Really delete ALL tasks? This cannot be undone.',
     search: 'Search', allCats: 'All',
+    checklist: 'Checklist', addItem: 'Add item', removeItem: 'Remove item', moveUp: 'Move up',
+    clResetHint: 'Ticks are cleared each time the task repeats.',
+    autoComplete: 'Complete a task automatically when all checklist items are ticked',
   },
 
   de: {
@@ -97,6 +100,9 @@ export const STR = {
     importOk: '{n} Aufgaben importiert', importFail: 'Die Datei konnte nicht gelesen werden',
     wipeConfirm: 'Wirklich ALLE Aufgaben löschen? Das kann nicht rückgängig gemacht werden.',
     search: 'Suchen', allCats: 'Alle',
+    checklist: 'Checkliste', addItem: 'Punkt hinzufügen', removeItem: 'Punkt entfernen', moveUp: 'Nach oben',
+    clResetHint: 'Die Häkchen werden bei jeder Wiederholung zurückgesetzt.',
+    autoComplete: 'Aufgabe automatisch abhaken, wenn alle Punkte der Checkliste erledigt sind',
   },
 };
 
