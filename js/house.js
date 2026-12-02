@@ -10,14 +10,17 @@ import * as S from './schedule.js';
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-const WALL = 16;   // wall height in px
-const GAP = 150;   // vertical distance between floors in px
+const WALL = 26;   // wall height in px
+const GAP = 165;   // vertical distance between floors in px
 const MIN_SIZE = 4;
 const MAX_W = 20;
 const MAX_H = 16;
 const STEPS = 7;   // steps drawn per staircase
 
-const COL = { red: '#ef4444', amber: '#f59e0b', green: '#22c55e', lime: '#84cc16', grey: '#94a3b8', wood: '#c8a27a' };
+// Glow colours on the dark 3D screen: cyan = all good (the hologram colour), then warmer = more urgent.
+const COL = { red: '#ff4d5e', amber: '#ffb020', green: '#22d3ee', lime: '#a3e635', grey: '#5f7f8f', wood: '#22d3ee' };
+const DEFAULT_ROT = -8;
+const DEFAULT_TILT = 60;
 
 export const emptyHouse = () => ({ w: 10, h: 8, floors: [], items: [] });
 
@@ -57,29 +60,33 @@ export function normalizeHouse(h) {
 // Which kind of room a name describes (English and German); null = not a physical room.
 const KIND_RULES = [
   ['attic', /attic|dachboden|dachgeschoss|speicher/i],
-  ['basement', /keller|basement|cellar|heizung|heizraum|boiler|vorrat|pantry/i],
+  ['basement', /keller|basement|cellar|heizung|heizraum|boiler|utility ?room|hauswirtschaft|\bhwr\b/i],
+  ['pantry', /pantry|vorrat|speisekammer/i],
   ['laundry', /laundry|wäsche|waesche|waschk/i],
   ['storage', /storage|abstell|lager/i],
   ['wc', /\bwc\b|toilet/i],
   ['bath', /bath|\bbad\b|badezimmer|dusch|shower/i],
   ['kids', /\bkids?\b|kinder|child|baby|nursery/i],
+  // only clearly room-like names, so categories like "Fitness" or "Party" stay off the plan
+  ['hobby', /rec ?room|recreation room|hobby ?(room|raum|keller)|game ?room|games ?room|spielkeller|party ?(room|raum|keller)|fitness ?(room|raum)|home gym/i],
   ['bed', /bed|schlaf|guest|gäste|gaeste/i],
   ['kitchen', /kitchen|küche|kueche/i],
   ['living', /living|wohn|lounge|dining|esszimmer/i],
   ['office', /office|büro|buero|arbeitszimmer|study/i],
-  ['hall', /hall|flur|diele|entrance|eingang|corridor/i],
+  ['hall', /hall|flur|diele|entrance|eingang|corridor|foyer/i],
   ['garage', /garage/i],
 ];
 const SIZES = {
   living: [4, 3], kitchen: [3, 3], bed: [3, 3], kids: [3, 3], bath: [3, 2], wc: [2, 2], hall: [2, 3],
   office: [3, 3], laundry: [3, 2], storage: [2, 2], garage: [3, 4], basement: [3, 3], attic: [4, 3],
+  pantry: [2, 2], hobby: [4, 3],
 };
 // Floors a kind of room prefers, best first.
 const PREFERRED = {
   basement: ['basement'], laundry: ['basement', 'ground'], storage: ['basement', 'attic', 'ground'],
   attic: ['attic', 'upper', 'ground'], bed: ['upper', 'ground'], kids: ['upper', 'ground'], bath: ['upper', 'ground'],
   wc: ['ground', 'upper'], kitchen: ['ground'], living: ['ground'], office: ['ground', 'upper'],
-  hall: ['ground'], garage: ['ground', 'basement'],
+  hall: ['ground'], garage: ['ground', 'basement'], pantry: ['ground'], hobby: ['basement', 'ground', 'attic'],
 };
 // Typical rooms for floors that would otherwise stay empty.
 const DEFAULTS = { basement: ['laundry', 'storage'], ground: ['kitchen', 'living', 'hall', 'wc'], upper: ['bed', 'bath', 'kids'], attic: ['attic'] };
@@ -108,11 +115,12 @@ export function createHouse(app) {
   const mode = () => app.db().settings.houseMode || 'status';
 
   let floorSel = 'all'; // 'all' or a floor id
-  let rot = -38;        // view rotation (deg)
-  let tilt = 58;        // view tilt (deg)
+  let rot = DEFAULT_ROT;   // view rotation (deg) — nearly front-on
+  let tilt = DEFAULT_TILT; // view tilt (deg)
   let zoom = 1;
   let selected = null;  // selected house item id
   let cell = 26;        // px per grid cell in the 3D view (before zoom); adapts to the house size
+  let fit = 1;          // automatic scale so the whole house fits the stage; the user's zoom multiplies it
 
   /* ---------- room status ---------- */
 
@@ -205,6 +213,17 @@ export function createHouse(app) {
     const zc = ((floors.length - 1) * GAP) / 2;
     // Never taller than ~55% of the screen: the stage captures touches, so the page must stay scrollable.
     const height = Math.max(240, Math.min(560, 300 + (floors.length - 1) * 95, Math.round(window.innerHeight * 0.55)));
+    // Fit the default (front-on) view into the stage: projected height of the stacked floors, and the
+    // width including the floor tags on the left.
+    const rad = (DEFAULT_TILT * Math.PI) / 180;
+    const projH = (floors.length - 1) * GAP * Math.sin(rad) + D * Math.cos(rad) + WALL + 40;
+    const listEl = document.getElementById('list');
+    const cs = getComputedStyle(listEl);
+    const stageW = (listEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) || 350;
+    const r0 = (Math.abs(DEFAULT_ROT) * Math.PI) / 180;
+    const projW = W * Math.cos(r0) + D * Math.sin(r0);
+    // 0.85: margin for perspective, which draws the nearest rows a bit larger
+    fit = Math.max(0.35, Math.min(1.3, (height * 0.9) / projH, (stageW * 0.85) / (projW + 170)));
     const html = floors.map((f, level) => {
       const items = h.items.filter((i) => i.floor === f.id)
         // far rooms first, so nearer ones are painted on top where depth sorting is ambiguous
@@ -216,7 +235,7 @@ export function createHouse(app) {
       </div>`;
     }).join('');
     return `<div class="stage" data-hstage style="height:${height}px">
-      <div class="scene" style="width:${W}px;height:${D}px;--rot:${rot}deg;--tilt:${tilt}deg;--zoom:${zoom};--zc:${zc}px;--wh:${WALL}px">${html}</div>
+      <div class="scene" style="width:${W}px;height:${D}px;--rot:${rot}deg;--tilt:${tilt}deg;--zoom:${fit * zoom};--zc:${zc}px;--wh:${WALL}px;--shift:${Math.round(62 * fit)}px">${html}</div>
       <div class="stage-btns">
         <button type="button" data-hview="left" aria-label="${esc(t('rotateLeft'))}">⟲</button>
         <button type="button" data-hview="right" aria-label="${esc(t('rotateRight'))}">⟳</button>
@@ -228,17 +247,27 @@ export function createHouse(app) {
   }
 
   function item3dHTML(it) {
-    const box = `left:${it.x * cell}px;top:${it.y * cell}px;width:${it.w * cell}px;height:${it.h * cell}px`;
+    // Rooms are drawn a little smaller than their cells so each reads as its own glass box.
+    const g = it.kind === 'stairs' ? 0 : Math.max(2, Math.round(cell * 0.12));
+    const box = `left:${it.x * cell + g}px;top:${it.y * cell + g}px;width:${it.w * cell - 2 * g}px;height:${it.h * cell - 2 * g}px`;
     if (it.kind === 'stairs') {
       const steps = Array.from({ length: STEPS }, (_, i) => `<i class="step" style="top:${(i * 100) / STEPS}%;height:${100 / STEPS}%;transform:translateZ(${Math.round(((i + 1) * GAP) / STEPS)}px)"></i>`).join('');
       return `<div class="r3d stairs" data-hroom="${esc(it.id)}" style="${box}">${steps}</div>`;
     }
     const st = roomStatus(it.cat);
-    const { icon, color } = app.roomMeta(it.cat);
     const due = st.overdue + st.dueToday;
-    return `<div class="r3d${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)};--rc:${color}">
+    // Plain glowing name (no icon, for the clean hologram look), cut with "…" if wider than the room.
+    const maxW = it.w * cell - 2 * g - (due ? 22 : 0);
+    // Rooms too small for a readable name show just their due badge (the name appears when tapped).
+    const showName = maxW >= 18;
+    if (!showName && !due) {
+      return `<div class="r3d${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}" title="${esc(it.cat)}">
       <i class="wall wn"></i><i class="wall ws"></i><i class="wall ww"></i><i class="wall we"></i>
-      <span class="lbl">${icon ? `${esc(icon)} ` : ''}${esc(it.cat)}${due ? ` <b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
+    </div>`;
+    }
+    return `<div class="r3d${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">
+      <i class="wall wn"></i><i class="wall ws"></i><i class="wall ww"></i><i class="wall we"></i>
+      <span class="lbl" title="${esc(it.cat)}">${showName ? `<span class="lbl-t" style="max-width:${maxW}px">${esc(it.cat)}</span>` : ''}${due ? `<b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
     </div>`;
   }
 
@@ -311,7 +340,7 @@ export function createHouse(app) {
     if (!s) return;
     s.style.setProperty('--rot', `${rot}deg`);
     s.style.setProperty('--tilt', `${tilt}deg`);
-    s.style.setProperty('--zoom', zoom);
+    s.style.setProperty('--zoom', fit * zoom);
   }
 
   function select(id) {
@@ -345,7 +374,7 @@ export function createHouse(app) {
       if (d.hview === 'right') rot += 45;
       if (d.hview === 'in') zoom = Math.min(2.2, zoom * 1.2);
       if (d.hview === 'out') zoom = Math.max(0.45, zoom / 1.2);
-      if (d.hview === 'reset') { rot = -38; tilt = 58; zoom = 1; }
+      if (d.hview === 'reset') { rot = DEFAULT_ROT; tilt = DEFAULT_TILT; zoom = 1; }
       applyView();
     } else if (d.hselect) {
       select(d.hselect);
@@ -452,14 +481,16 @@ export function createHouse(app) {
     house.w = Math.max(6, Math.min(12, Math.ceil(Math.sqrt(Math.max(12, ...area.values()) * 1.3))));
     house.h = MIN_SIZE;
 
-    // One staircase in the same spot on every floor but the top one (whose landing stays free).
+    // One staircase in the middle of the house, in the same spot on every floor but the top one
+    // (whose landing stays free).
+    const stairX = house.w >= 10 ? Math.floor((house.w - 2) / 2) : house.w - 2; // middle only in wide houses
     if (floors.length > 1) {
       floors.forEach((f, i) => {
-        if (i < floors.length - 1) house.items.push({ id: uid(), floor: f.id, kind: 'stairs', cat: '', x: house.w - 2, y: 0, w: 2, h: 3 });
+        if (i < floors.length - 1) house.items.push({ id: uid(), floor: f.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
       });
     }
     const landing = floors.length > 1 ? floors[floors.length - 1] : null;
-    if (landing) house.items.push({ id: 'landing', floor: landing.id, kind: 'stairs', cat: '', x: house.w - 2, y: 0, w: 2, h: 3 });
+    if (landing) house.items.push({ id: 'landing', floor: landing.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
 
     // Biggest rooms first; grow the house if a floor runs out of space.
     rooms.sort((a, b) => (SIZES[b.type][0] * SIZES[b.type][1]) - (SIZES[a.type][0] * SIZES[a.type][1]));
