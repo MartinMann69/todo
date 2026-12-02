@@ -629,5 +629,22 @@ dialog.sheet.tall { height: 92dvh; }
 }
 .phandle::after { content: '⤡'; color: #fff; font-size: 13px; font-style: normal; position: absolute; inset: 0; display: grid; place-items: center; }
 .h-picker, .h-selpanel { display: flex; flex-direction: column; gap: 8px; }
+/* Floor tabs stay visible at the top of the editor while it scrolls. */
+#houseDialog .sheet-body > .h-floors {
+  position: sticky; top: -14px; z-index: 4; margin: -14px -16px 0; padding: 10px 16px 8px;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+/* The selected room's name + remove, right above the plan (fixed height, so the plan never jumps). */
+.h-selbar {
+  display: flex; align-items: flex-end; gap: 8px; min-height: 90px; box-sizing: border-box; /* grows only with large text */
+  padding: 8px 10px; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--border); border-left: 5px solid var(--c, var(--border));
+}
+.h-selbar.empty { align-items: center; justify-content: center; text-align: center; color: var(--muted); font-size: .85rem; border-left-width: 1px; }
+.h-selbar .field, .h-row .field { min-width: 0; }
+.h-selbar .field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* label never wraps */
+.h-selbar .grow, .h-row .grow { flex: 1; } /* name fields use the available width */
+.h-selname { flex: 1; align-self: center; font-weight: 700; }
+.h-selbar .h-del { flex: none; margin-bottom: 2px; }
 .h-msg { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: .85rem; font-weight: 600; }
 .h-startover { align-self: center; color: var(--danger); margin-top: 8px; }

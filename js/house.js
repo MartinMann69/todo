@@ -601,6 +601,7 @@ export function createHouse(app) {
         <span>${esc(t('width'))}</span><button type="button" data-esize="w,-1" aria-label="${esc(t('width'))} −">−</button><b>${h.w}</b><button type="button" data-esize="w,1" aria-label="${esc(t('width'))} +">+</button>
         <span>${esc(t('depth'))}</span><button type="button" data-esize="h,-1" aria-label="${esc(t('depth'))} −">−</button><b>${h.h}</b><button type="button" data-esize="h,1" aria-label="${esc(t('depth'))} +">+</button>
       </div>
+      ${selBarHTML(sel)}
       <div class="plan" style="width:${h.w * cell}px;height:${h.h * cell}px;--cell:${cell}px">
         ${below.map((i) => planItemHTML(i, cell, true)).join('')}
         ${mine.map((i) => planItemHTML(i, cell, false)).join('')}
@@ -618,16 +619,31 @@ export function createHouse(app) {
           <button type="button" class="cl-add-btn" data-epicknew aria-label="${esc(t('addRoomHere'))}">+</button>
         </div></div>
       </div>` : ''}
-      ${sel ? `<div class="h-selpanel">
-        ${sel.kind === 'room' ? `<label class="field"><span>${esc(t('roomNameLabel'))}</span>
-          <input id="eRoomName" value="${esc(sel.cat)}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>
-          <small class="hint">${esc(t('renameHint'))}</small>
-          <label class="field"><span>${esc(t('otherRoom'))}</span>
+      ${sel && sel.kind === 'room' ? `<div class="h-selpanel">
+        <label class="field"><span>${esc(t('otherRoom'))}</span>
           <select id="eRoomCat">${(app.allRooms().includes(sel.cat) ? app.allRooms() : [sel.cat, ...app.allRooms()])
-    .map((n) => `<option${n === sel.cat ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
-        <button type="button" class="danger-btn" data-eremove>${esc(t('removeFromHouse'))}</button>
+    .map((n) => `<option${n === sel.cat ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       </div>` : ''}
       <button type="button" class="text-btn h-startover" data-estartover>${esc(t('startOver'))}</button>`;
+  }
+
+  /**
+   * The bar right above the plan: name + remove for the selected room, or a hint. It is always there
+   * (same height), so selecting a room never shifts the plan or scrolls the editor.
+   */
+  const selBarLabel = (icon) => `${icon ? `${icon} ` : ''}${t('roomNameLabel')} · ${t('renameShort')}`;
+
+  function selBarHTML(sel) {
+    if (!sel) return `<div class="h-selbar empty"><span>${esc(t('selectHint'))}</span></div>`;
+    const remove = `<button type="button" class="icon-btn h-del" data-eremove aria-label="${esc(t('removeFromHouse'))}" title="${esc(t('removeFromHouse'))}">🗑️</button>`;
+    if (sel.kind === 'stairs') return `<div class="h-selbar" style="--c:${COL.wood}"><span class="h-selname">🪜 ${esc(t('stairs'))}</span>${remove}</div>`;
+    const { icon, color } = app.roomMeta(sel.cat);
+    return `<div class="h-selbar" style="--c:${color}">
+      <label class="field grow"><span>${esc(selBarLabel(icon))}</span>
+        <input id="eRoomName" value="${esc(sel.cat)}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-describedby="eRenameHint"></label>
+      ${remove}
+      <span id="eRenameHint" hidden>${esc(t('renameHint'))}</span>
+    </div>`;
   }
 
   /** Would renaming the selected room to this name merge it into an existing room (and ask first)? */
@@ -655,6 +671,13 @@ export function createHouse(app) {
       el.style.setProperty('--c', color);
     });
     input.value = name;
+    // The bar above the plan shows the room's colour and icon too (after a merge they change).
+    const bar = body.querySelector('.h-selbar');
+    if (bar) {
+      bar.style.setProperty('--c', color);
+      const lbl = bar.querySelector('.field > span');
+      if (lbl) lbl.textContent = selBarLabel(icon);
+    }
     const select = body.querySelector('#eRoomCat');
     if (select) {
       select.innerHTML = app.allRooms().map((n) => `<option${n === name ? ' selected' : ''}>${esc(n)}</option>`).join('');
@@ -824,8 +847,6 @@ export function createHouse(app) {
     else editSel = d.it.id;
     app.save();
     renderEditor();
-    const panel = !d.moved && editSel && body.querySelector('.h-selpanel');
-    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
   body.addEventListener('pointerup', endPlanDrag);
   body.addEventListener('pointercancel', endPlanDrag);

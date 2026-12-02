@@ -94,6 +94,7 @@ export const STR = {
     startOver: 'Start over', confirmStartOver: 'Delete the whole floor plan and start over? (Rooms and tasks stay.)',
     renameRoom: 'Rename room', roomNameLabel: 'Name', renameHint: 'Renames the room everywhere — its tasks too.',
     otherRoom: 'Or show a different room here', renamePrompt: 'New name for “{r}”:',
+    selectHint: 'Tap a room to rename, move or remove it.', renameShort: 'tap to rename',
   },
 
   de: {
@@ -189,6 +190,7 @@ export const STR = {
     startOver: 'Neu beginnen', confirmStartOver: 'Den ganzen Grundriss löschen und neu beginnen? (Räume und Aufgaben bleiben.)',
     renameRoom: 'Raum umbenennen', roomNameLabel: 'Name', renameHint: 'Benennt den Raum überall um – auch bei seinen Aufgaben.',
     otherRoom: 'Oder hier einen anderen Raum zeigen', renamePrompt: 'Neuer Name für „{r}“:',
+    selectHint: 'Tippe auf einen Raum, um ihn umzubenennen, zu verschieben oder zu entfernen.', renameShort: 'zum Umbenennen tippen',
   },
 };
 
