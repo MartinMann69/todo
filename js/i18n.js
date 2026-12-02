@@ -60,6 +60,13 @@ export const STR = {
     plusOneDay: '+1 day', toastPostponedTo: 'Moved to {d}',
     swipeSetting: 'Swipe gestures (right = done, left = tomorrow)',
     swipeTip: 'Tip: swipe a task right to finish it, or left to move it to tomorrow.',
+    rooms: 'Rooms & categories', manageRooms: 'Rooms & categories', addRoom: 'Add room', roomName: 'Name',
+    icon: 'Icon', colour: 'Colour', noIcon: 'No icon', customIcon: 'Or type your own emoji', deleteRoom: 'Delete room',
+    roomTasks: ['1 task', '{n} tasks'],
+    noRooms: 'No rooms yet. Add one here, or type a category when editing a task.',
+    confirmDeleteRoom: 'Delete “{r}”? It will be removed from {n} task(s) — the tasks themselves stay.',
+    confirmMergeRoom: '“{r}” already exists. Move all tasks into it?',
+    reorder: 'Drag to reorder (or use the arrow keys)',
   },
 
   de: {
@@ -121,6 +128,13 @@ export const STR = {
     plusOneDay: '+1 Tag', toastPostponedTo: 'Verschoben auf {d}',
     swipeSetting: 'Wischgesten (rechts = erledigt, links = auf morgen)',
     swipeTip: 'Tipp: Wische eine Aufgabe nach rechts, um sie abzuhaken, oder nach links, um sie auf morgen zu verschieben.',
+    rooms: 'Räume & Kategorien', manageRooms: 'Räume & Kategorien', addRoom: 'Raum hinzufügen', roomName: 'Name',
+    icon: 'Symbol', colour: 'Farbe', noIcon: 'Kein Symbol', customIcon: 'Oder eigenes Emoji eingeben', deleteRoom: 'Raum löschen',
+    roomTasks: ['1 Aufgabe', '{n} Aufgaben'],
+    noRooms: 'Noch keine Räume. Lege hier einen an oder gib beim Bearbeiten einer Aufgabe eine Kategorie ein.',
+    confirmDeleteRoom: '„{r}“ löschen? Die Kategorie wird von {n} Aufgabe(n) entfernt – die Aufgaben selbst bleiben.',
+    confirmMergeRoom: '„{r}“ gibt es schon. Alle Aufgaben dorthin verschieben?',
+    reorder: 'Ziehen zum Sortieren (oder Pfeiltasten)',
   },
 };
 

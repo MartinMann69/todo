@@ -14,6 +14,7 @@
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
   --radius: 14px;
   --tabbar-h: 64px;
+  --cat-mix: 55%; /* how much room colour goes into chip text (less on light backgrounds, for contrast) */
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
 }
@@ -34,6 +35,7 @@
     --ok: #3fc274;
     --shadow: none;
     color-scheme: dark;
+    --cat-mix: 72%;
   }
 }
 :root[data-theme="dark"] {
@@ -51,6 +53,7 @@
   --ok: #3fc274;
   --shadow: none;
   color-scheme: dark;
+  --cat-mix: 72%;
 }
 
 * { box-sizing: border-box; }
@@ -176,9 +179,64 @@ ul.tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-directio
 .t-meta .late { color: var(--danger); font-weight: 600; }
 .t-meta .soon { color: var(--warn); font-weight: 600; }
 .t-meta .cat {
-  background: var(--accent-soft); color: var(--accent);
+  --c: var(--accent);
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  color: color-mix(in srgb, var(--c) var(--cat-mix), var(--text));
   border-radius: 6px; padding: 0 6px; font-weight: 600;
 }
+
+/* room chips in filters and the editor picker */
+.room-filter, .room-pick { display: inline-flex; align-items: center; gap: 2px; }
+.room-filter .dot, .room-pick .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin-right: 4px; }
+.room-filter.active, .room-pick.active {
+  background: color-mix(in srgb, var(--c) 22%, var(--surface));
+  border-color: var(--c); color: var(--text);
+}
+.picks { padding: 0; margin-top: -6px; flex-wrap: wrap; overflow: visible; }
+
+/* drag handle and dragging state */
+.grip {
+  flex: none; align-self: stretch; width: 34px; border: 0; background: none; padding: 0;
+  color: var(--muted); opacity: .45; font-size: 1.1rem; line-height: 1;
+  touch-action: none; cursor: grab;
+}
+.grip:hover, .grip:focus-visible { opacity: 1; }
+.grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 10px; }
+.row:has(.grip) .body { padding-right: 0; }
+.task.dragging {
+  z-index: 5; transition: none; cursor: grabbing;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .28);
+}
+.task.dragging .row { background: var(--surface-2); }
+
+/* rooms manager */
+.room-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.room { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.room-head {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  border: 0; background: none; padding: 10px 12px; text-align: left;
+}
+.room-icon {
+  flex: none; width: 34px; height: 34px; border-radius: 10px;
+  display: grid; place-items: center; font-size: 1.15rem;
+  background: color-mix(in srgb, var(--c) 22%, transparent);
+  border: 2px solid var(--c);
+}
+.room-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.room-count { color: var(--muted); font-size: .8rem; }
+.room-edit { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 12px; }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
+.emoji {
+  height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+  font-size: 1.2rem; padding: 0; color: var(--muted);
+}
+.emoji.on { border: 2px solid var(--accent); background: var(--accent-soft); }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch {
+  width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; padding: 0;
+  background: var(--c); box-shadow: inset 0 0 0 2px var(--surface);
+}
+.swatch.on { border-color: var(--text); }
 .t-notes { margin-top: 4px; font-size: .82rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prio-flag { color: var(--danger); font-weight: 800; margin-right: 4px; }
 .task .body { cursor: pointer; }

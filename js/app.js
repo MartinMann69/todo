@@ -1,7 +1,7 @@
 import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
   lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',
@@ -19,6 +19,8 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const TIME_SLOTS = { morning: 8 * 60, midday: 12 * 60, afternoon: 15 * 60, evening: 19 * 60 };
 const TIME_ICONS = { morning: '🌅', midday: '☀️', afternoon: '🌤️', evening: '🌙' };
 const EXACT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+// Room colours (mid tones that work on light and dark backgrounds).
+const PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#64748b'];
 
 let db = load();
 let lang = 'en';
@@ -40,8 +42,77 @@ function normalize(d) {
       .filter((c) => c && typeof c.text === 'string' && c.text.trim())
       .map((c) => ({ id: String(c.id || uid()), text: c.text, done: !!c.done }));
     x.time = validTime(x.time);
+    if (!Number.isFinite(x.order)) delete x.order;
+    x.category = typeof x.category === 'string' ? x.category.trim() : '';
+  }
+  // Room (category) looks: { [name]: { icon?: string, color?: string } }
+  const rooms = d.rooms && typeof d.rooms === 'object' && !Array.isArray(d.rooms) ? d.rooms : {};
+  d.rooms = {};
+  for (const [name, meta] of Object.entries(rooms)) {
+    const n = String(name).trim();
+    if (!n || !meta || typeof meta !== 'object') continue;
+    const m = {};
+    if (typeof meta.icon === 'string') m.icon = firstGrapheme(meta.icon);
+    if (PALETTE.includes(meta.color)) m.color = meta.color;
+    d.rooms[n] = m;
   }
   return d;
+}
+
+/* ----- rooms ----- */
+
+/**
+ * The first user-perceived character of a string — keeps emoji like 👨‍👩‍👧 or flags whole
+ * (they consist of several code points).
+ */
+function firstGrapheme(v) {
+  const s = String(v).trim();
+  if (!s) return '';
+  let g;
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    g = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)[Symbol.iterator]().next().value.segment;
+  } else {
+    g = [...s].slice(0, 2).join('');
+  }
+  return g.length <= 32 ? g : '';
+}
+
+/** Icon guessed from a room's name (English and German) until the user picks one. */
+const ICON_GUESSES = [
+  [/kitchen|küche|kueche|cook|koch/i, '🍳'], [/bath|bad|wc|toilet|dusche|shower/i, '🛁'],
+  [/garden|garten|yard|balkon|balcony|plant|pflanz/i, '🌱'], [/living|wohn|lounge|sofa/i, '🛋️'],
+  [/bed|schlaf/i, '🛏️'], [/laundry|wäsche|waesche/i, '🧺'], [/\bcars?\b|\bauto\b|garage/i, '🚗'],
+  [/office|büro|buero|work|arbeit/i, '💼'], [/shop|einkauf|groceries/i, '🛒'],
+  [/\bpets?\b|\bcats?\b|\bdogs?\b|katze|hund|haustier/i, '🐾'],
+  [/trash|müll|muell|garbage|\bbins?\b/i, '🗑️'], [/\bkids?\b|kinder|child|baby/i, '🧸'], [/health|gesund|medic|arzt|doctor/i, '💊'],
+  [/money|finan|geld|bill|rechnung|bank/i, '💰'], [/clean|putz/i, '🧽'], [/house|haus|home|wohnung/i, '🏠'],
+];
+
+/** Stable automatic colour for a room name. */
+function autoColor(name) {
+  let h = 0;
+  for (const ch of name.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
+
+/** Icon and colour for a room: what the user chose, else automatic. */
+function roomMeta(name) {
+  const m = db.rooms[name] || {};
+  const guess = (ICON_GUESSES.find(([re]) => re.test(name)) || [])[1] || '';
+  return { icon: m.icon !== undefined ? m.icon : guess, color: m.color || autoColor(name) };
+}
+
+/** All room names: saved rooms plus categories used by tasks. */
+function allRooms() {
+  const names = new Set(Object.keys(db.rooms));
+  for (const x of db.tasks) if (x.category) names.add(x.category);
+  return [...names].sort((a, b) => a.localeCompare(b, locale()));
+}
+
+/** Coloured room chip used in lists, filters and pickers. */
+function roomChip(name, cls = 'cat') {
+  const { icon, color } = roomMeta(name);
+  return `<span class="${cls}" style="--c:${color}">${icon ? `${esc(icon)} ` : ''}${esc(name)}</span>`;
 }
 
 /* ----- time of day ----- */
@@ -250,7 +321,9 @@ function animateOut(id, done) {
 
 const byPrioTitle = (a, b) => b.priority - a.priority || a.title.localeCompare(b.title, locale());
 /** Within a day: by time of day first (untimed last), then priority and title. */
-const byTime = (a, b) => timeRank(a) - timeRank(b) || byPrioTitle(a, b);
+/** The user's own order (set by dragging); tasks never dragged come after, by priority and title. */
+const byManual = (a, b) => (a.order ?? 1e15) - (b.order ?? 1e15) || byPrioTitle(a, b);
+const byTime = (a, b) => timeRank(a) - timeRank(b) || byManual(a, b);
 const byDue = (a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || byTime(a, b);
 
 function classify() {
@@ -258,7 +331,7 @@ function classify() {
   return {
     overdue: active.filter((x) => x.due && x.due < today).sort(byDue),
     today: active.filter((x) => x.due === today).sort(byTime),
-    anytime: active.filter((x) => !x.due).sort(byPrioTitle),
+    anytime: active.filter((x) => !x.due).sort(byTime),
     upcoming: active.filter((x) => x.due && x.due > today).sort(byDue),
     doneToday: db.tasks.filter((x) => x.history[0] && x.history[0].date === today && x.history[0].action === 'done')
       .sort(byPrioTitle),
@@ -266,6 +339,8 @@ function classify() {
     finished: db.tasks.filter((x) => x.done).sort((a, b) => (b.doneDate || '').localeCompare(a.doneDate || '')),
   };
 }
+
+const REORDERABLE = new Set(['today', 'anytime', 'all']);
 
 /**
  * ctx: where the item is shown — 'today' | 'overdue' | 'upcoming' | 'anytime' | 'all'
@@ -288,7 +363,7 @@ function itemHTML(x, ctx) {
       && (x.due < today || (x.due === today && timeRank(x) < nowMinutes()));
     meta.push(`<span class="time${passed ? ' soon' : ''}">${esc(timeLabel(x.time))}</span>`);
   }
-  if (x.category) meta.push(`<span class="cat">${esc(x.category)}</span>`);
+  if (x.category) meta.push(roomChip(x.category));
 
   if (ctx === 'proj') {
     // "count from completion" dates move if the task is done late, so they are only approximate
@@ -337,7 +412,14 @@ function itemHTML(x, ctx) {
     ? ` data-swipe data-sr="${esc('✓ ' + t('markDone'))}" data-sl="${esc((postponeTarget(x) === S.addDays(today, 1) ? t('postpone') : t('plusOneDay')) + ' →')}"`
     : '';
 
-  return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}"${swipeAttrs}>
+  // Lists in the user's own order (Today, Anytime, All) get a drag handle.
+  const grip = REORDERABLE.has(ctx) && !checked
+    ? `<button type="button" class="grip" aria-label="${esc(t('reorder'))}: ${esc(x.title)}" title="${esc(t('reorder'))}">⠿</button>`
+    : '';
+
+  // data-trank: tasks can only be reordered among others with the same time of day.
+  // (In All, which isn't split by day, the whole list is one group.)
+  return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}" data-trank="${ctx === 'all' ? 0 : timeRank(x)}"${swipeAttrs}>
    <div class="row">
     ${ghost
     ? `<button class="check" disabled tabindex="-1" aria-label="${esc(t(ctx === 'hist' ? 'hDone' : 'planned'))}"></button>`
@@ -350,6 +432,7 @@ function itemHTML(x, ctx) {
       ${meta.length ? `<div class="t-meta">${meta.join('')}</div>` : ''}
       ${sub}
     </div>
+    ${grip}
    </div>
   </li>`;
 }
@@ -497,6 +580,7 @@ function modeSwitchHTML(mode) {
 
 function render() {
   cancelSwipe(); // the row under the finger is about to be replaced
+  cancelDrag();
   today = S.todayKey();
   const c = classify();
   const list = $('#list');
@@ -546,7 +630,7 @@ function render() {
     const match = (x) => (!catFilter || x.category === catFilter)
       && (!q || [x.title, x.notes, x.category, ...x.checklist.map((c) => c.text)]
         .some((v) => (v || '').toLowerCase().includes(q)));
-    const act = c.active.filter(match).sort(byPrioTitle);
+    const act = c.active.filter(match).sort(byManual); // All spans every date: your order, not time of day
     const fin = c.finished.filter(match);
     sub = t('taskCount', { n: c.active.length });
     if (!db.tasks.length) html = emptyHTML('📝', t('emptyAll'));
@@ -575,7 +659,11 @@ function renderCategoryChips() {
   const box = $('#catChips');
   box.hidden = !cats.length;
   box.innerHTML = [`<button class="chip-btn${catFilter ? '' : ' active'}" data-cat="">${esc(t('allCats'))}</button>`]
-    .concat(cats.map((c) => `<button class="chip-btn${c === catFilter ? ' active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`))
+    .concat(cats.map((c) => {
+      const { icon, color } = roomMeta(c);
+      return `<button class="chip-btn room-filter${c === catFilter ? ' active' : ''}" data-cat="${esc(c)}" style="--c:${color}">`
+        + `${icon ? `${esc(icon)} ` : '<i class="dot"></i>'}${esc(c)}</button>`;
+    }))
     .join('');
 }
 
@@ -698,6 +786,7 @@ function cancelSwipe() {
 $('#list').addEventListener('pointerdown', (e) => {
   if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
   cancelSwipe(); // a leftover gesture whose pointerup never arrived must not block new ones
+  if (e.target.closest('.grip')) return; // the drag handle reorders instead
   const li = e.target.closest('.task[data-swipe]');
   if (!li || li.classList.contains('leaving')) return;
   const x = find(li.dataset.id);
@@ -759,6 +848,145 @@ function endSwipe(e) {
 // On window, so a release outside the list (tab bar, header, outside the window) still ends the gesture.
 window.addEventListener('pointerup', endSwipe);
 window.addEventListener('pointercancel', endSwipe);
+
+/* ----- drag to reorder (handle ⠿ or arrow keys) ----- */
+
+let drag = null; // { li, ul, id, startY, scroll0, lastY, moved, raf }
+
+/**
+ * Save the new position of a moved row. The order is global: the task is placed right before
+ * the next row of its time group (or after the previous one) in the list of all open tasks,
+ * which is then renumbered — so other lists keep their relative order.
+ */
+function applyReorder(li) {
+  const ul = li.parentElement;
+  if (!ul) return false;
+  const moved = find(li.dataset.id);
+  const rows = [...ul.children].filter((r) => r.matches('.task'));
+  const i = rows.indexOf(li);
+  const tr = li.dataset.trank;
+  const next = rows.slice(i + 1).find((r) => r.dataset.trank === tr);
+  const prev = rows.slice(0, i).reverse().find((r) => r.dataset.trank === tr);
+  if (!moved || (!next && !prev)) return false;
+  const rest = db.tasks.filter((x) => !x.done && x !== moved).sort(byManual);
+  const at = next ? rest.indexOf(find(next.dataset.id)) : rest.indexOf(find(prev.dataset.id)) + 1;
+  if (at < 0) return false;
+  rest.splice(at, 0, moved);
+  rest.forEach((x, n) => { x.order = n; });
+  save();
+  return true;
+}
+
+/**
+ * Once a manual order exists, a new task (or one whose priority changed) would otherwise sit
+ * below everything. Put it where priority says: before the first task with a lower priority.
+ */
+function placeByPriority(x) {
+  if (x.done) return;
+  const rest = db.tasks.filter((y) => !y.done && y !== x).sort(byManual);
+  if (!rest.some((y) => y.order !== undefined)) { delete x.order; return; } // plain priority sort applies
+  const at = rest.findIndex((y) => y.priority < x.priority);
+  rest.splice(at < 0 ? rest.length : at, 0, x);
+  rest.forEach((y, n) => { y.order = n; });
+}
+
+/** Neighbouring row in the same time group, or null. */
+function sameGroupSibling(li, dir) {
+  const s = dir < 0 ? li.previousElementSibling : li.nextElementSibling;
+  return s && s.matches('.task') && s.dataset.trank === li.dataset.trank ? s : null;
+}
+
+/** Move the dragged row past neighbours whose middle it has crossed, keeping it under the finger. */
+function positionDrag() {
+  const d = drag;
+  if (!d || !d.li.isConnected) return;
+  for (let guard = 0; guard < 50; guard++) {
+    const dy = d.lastY - d.startY + (window.scrollY - d.scroll0);
+    d.li.style.transform = `translateY(${dy}px)`;
+    const r = d.li.getBoundingClientRect();
+    const mid = r.top + r.height / 2;
+    const next = sameGroupSibling(d.li, 1);
+    const prev = sameGroupSibling(d.li, -1);
+    let target = null;
+    if (next) { const nr = next.getBoundingClientRect(); if (mid > nr.top + nr.height / 2) target = () => d.ul.insertBefore(d.li, next.nextElementSibling); }
+    if (!target && prev) { const pr = prev.getBoundingClientRect(); if (mid < pr.top + pr.height / 2) target = () => d.ul.insertBefore(d.li, prev); }
+    if (!target) return;
+    const before = d.li.offsetTop;
+    target();
+    d.startY += d.li.offsetTop - before; // the row's layout moved; shift the origin so it stays put
+    d.moved = true;
+  }
+}
+
+/** Scroll the page while the dragged row is held near the top or bottom edge. */
+function autoScroll() {
+  if (!drag) return;
+  const edge = 80;
+  const bottom = window.innerHeight - 72 - edge; // above the tab bar
+  // Only once the finger has really moved, and only towards the edge it is heading to —
+  // otherwise just pressing a handle near the bottom would scroll and move the task.
+  const travel = drag.lastY - drag.y0;
+  const step = Math.abs(travel) < 8 ? 0
+    : drag.lastY < edge && travel < 0 ? -10
+      : drag.lastY > bottom && travel > 0 ? 10 : 0;
+  if (step) { window.scrollBy(0, step); positionDrag(); }
+  drag.raf = requestAnimationFrame(autoScroll);
+}
+
+function cancelDrag() {
+  if (!drag) return;
+  cancelAnimationFrame(drag.raf);
+  if (drag.li.isConnected) { drag.li.style.transform = ''; drag.li.classList.remove('dragging'); }
+  drag = null;
+}
+
+$('#list').addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.grip');
+  if (!grip || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  e.preventDefault(); // no text selection / focus jump while dragging
+  cancelDrag();
+  const li = grip.closest('.task');
+  drag = {
+    li, ul: li.parentElement, id: e.pointerId, y0: e.clientY, startY: e.clientY, lastY: e.clientY,
+    scroll0: window.scrollY, moved: false, raf: 0,
+  };
+  try { grip.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  li.classList.add('dragging');
+  if (navigator.vibrate) navigator.vibrate(8);
+  drag.raf = requestAnimationFrame(autoScroll);
+});
+
+// On window: moving the row in the DOM drops pointer capture, and the finger may pass over
+// the header or tab bar — the drag must keep following it there.
+window.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag.lastY = e.clientY;
+  positionDrag();
+});
+
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  cancelDrag();
+  if (!d.moved || !d.li.isConnected) return;
+  if (e.type === 'pointerup') applyReorder(d.li);
+  render(); // redraw from the saved order (or restore it if the drag was cancelled)
+}
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+
+// Keyboard: arrow keys on the handle move the task up/down within its time group.
+$('#list').addEventListener('keydown', (e) => {
+  const grip = e.target.closest('.grip');
+  if (!grip || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  const li = grip.closest('.task');
+  const sib = sameGroupSibling(li, e.key === 'ArrowUp' ? -1 : 1);
+  if (!sib) return;
+  li.parentElement.insertBefore(li, e.key === 'ArrowUp' ? sib : sib.nextElementSibling);
+  applyReorder(li);
+  renderKeepFocus(`.task[data-id="${CSS.escape(li.dataset.id)}"][data-ctx="${li.dataset.ctx}"] .grip`);
+});
 
 /** One-time hint so the gesture can be discovered. */
 function maybeShowSwipeTip() {
@@ -1048,8 +1276,7 @@ function openEditor(x = null) {
     .map((h) => `<li><span>${esc(fmt.dateWd(h.date))}</span><span>${esc(t(h.action === 'skip' ? 'hSkip' : 'hDone'))}</span></li>`)
     .join('');
 
-  $('#catList').innerHTML = [...new Set(db.tasks.map((y) => y.category).filter(Boolean))]
-    .map((c) => `<option value="${esc(c)}">`).join('');
+  renderCatPicks();
 
   updateFormUI();
   dlg.showModal();
@@ -1079,6 +1306,7 @@ function saveEditor() {
   const x = editing || { id: uid(), created: today, history: [], count: 0 };
   const oldPattern = isNew ? null : patternKey(x.repeat, x.start);
   const oldDue = x.due || '';
+  const oldPriority = x.priority;
 
   Object.assign(x, {
     title,
@@ -1109,6 +1337,7 @@ function saveEditor() {
 
   if (repeat && !x.due) finish(x); // schedule has no future dates (e.g. end date in the past)
   if (isNew) db.tasks.push(x);
+  if (isNew || x.priority !== oldPriority) placeByPriority(x);
   save();
   dlg.close();
   render();
@@ -1117,6 +1346,32 @@ function saveEditor() {
 
 $('#taskForm').addEventListener('submit', (e) => { e.preventDefault(); saveEditor(); });
 F.title.addEventListener('input', () => F.title.classList.remove('invalid'));
+
+/* ----- room picker in the editor ----- */
+
+/** Tappable room chips under the category field; the current one is highlighted. */
+function renderCatPicks() {
+  const cur = F.category.value.trim();
+  const rooms = allRooms();
+  $('#catPicks').hidden = !rooms.length;
+  $('#catPicks').innerHTML = rooms.map((name) => {
+    const { icon, color } = roomMeta(name);
+    const on = name === cur;
+    return `<button type="button" class="chip-btn room-pick${on ? ' active' : ''}" data-pick="${esc(name)}" aria-pressed="${on}"
+      style="--c:${color}">${icon ? `${esc(icon)} ` : '<i class="dot"></i>'}${esc(name)}</button>`;
+  }).join('');
+}
+
+$('#catPicks').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-pick]');
+  if (!b) return;
+  // Tapping the selected room again clears it.
+  F.category.value = F.category.value.trim() === b.dataset.pick ? '' : b.dataset.pick;
+  renderCatPicks();
+  const again = $(`#catPicks [data-pick="${CSS.escape(b.dataset.pick)}"]`); // keep keyboard focus
+  if (again) again.focus();
+});
+F.category.addEventListener('input', renderCatPicks);
 
 /* ----- time of day in the editor ----- */
 function updateTimeUI() {
@@ -1196,6 +1451,171 @@ $('#sOverdueInToday').addEventListener('change', (e) => { db.settings.overdueInT
 $('#sAutoComplete').addEventListener('change', (e) => { db.settings.autoComplete = e.target.checked; save(); });
 $('#sSwipe').addEventListener('change', (e) => { db.settings.swipe = e.target.checked; save(); render(); });
 
+/* ================= rooms manager ================= */
+
+const rdlg = $('#roomsDialog');
+const ROOM_ICONS = ['🍳', '🛁', '🚿', '🛋️', '🛏️', '🧺', '🧹', '🧽', '🪴', '🌱', '🚗', '💼',
+  '🛒', '🐾', '🗑️', '🍽️', '👕', '🧸', '🏠', '🔧', '💊', '📚', '💰', '🎂'];
+let openRoom = null; // name of the room whose editor is expanded
+
+function renderRooms() {
+  const rooms = allRooms();
+  const counts = {};
+  for (const x of db.tasks) if (x.category) counts[x.category] = (counts[x.category] || 0) + 1;
+  $('#noRooms').hidden = rooms.length > 0;
+  $('#roomList').innerHTML = rooms.map((name) => {
+    const { icon, color } = roomMeta(name);
+    const open = name === openRoom;
+    const editor = !open ? '' : `<div class="room-edit">
+        <label class="field"><span>${esc(t('roomName'))}</span>
+          <input class="room-rename" value="${esc(name)}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>
+        <div class="field"><span>${esc(t('icon'))}</span>
+          <div class="emoji-grid">
+            <button type="button" class="emoji${!icon ? ' on' : ''}" data-icon="" aria-label="${esc(t('noIcon'))}">∅</button>
+            ${ROOM_ICONS.map((ic) => `<button type="button" class="emoji${ic === icon ? ' on' : ''}" data-icon="${ic}" aria-pressed="${ic === icon}">${ic}</button>`).join('')}
+          </div>
+          <input class="room-emoji" maxlength="32" placeholder="${esc(t('customIcon'))}" aria-label="${esc(t('customIcon'))}"
+            value="${ROOM_ICONS.includes(icon) ? '' : esc(icon)}" autocomplete="off">
+        </div>
+        <div class="field"><span>${esc(t('colour'))}</span>
+          <div class="swatches">${PALETTE.map((c) => `<button type="button" class="swatch${c === color ? ' on' : ''}" data-color="${c}"
+            style="--c:${c}" aria-label="${esc(t('colour'))} ${PALETTE.indexOf(c) + 1}" aria-pressed="${c === color}"></button>`).join('')}</div>
+        </div>
+        <button type="button" class="danger-btn" data-delete-room>${esc(t('deleteRoom'))}</button>
+      </div>`;
+    return `<li class="room${open ? ' open' : ''}" data-room="${esc(name)}">
+      <button type="button" class="room-head" data-toggle-room aria-expanded="${open}">
+        <span class="room-icon" style="--c:${color}">${icon ? esc(icon) : ''}</span>
+        <span class="room-name">${esc(name)}</span>
+        <span class="room-count">${esc(t('roomTasks', { n: counts[name] || 0 }))}</span>
+        <span class="caret">${open ? '▴' : '▾'}</span>
+      </button>
+      ${editor}
+    </li>`;
+  }).join('');
+}
+
+/**
+ * Update one room row in place (instead of rebuilding the list), so a tap that is already
+ * under way — e.g. on a colour right after editing the name — still lands, and focus stays.
+ */
+function patchRoomRow(li, name) {
+  const { icon, color } = roomMeta(name);
+  li.dataset.room = name;
+  li.querySelector('.room-name').textContent = name;
+  const badge = li.querySelector('.room-icon');
+  badge.textContent = icon;
+  badge.style.setProperty('--c', color);
+  li.querySelectorAll('.emoji').forEach((b) => {
+    const on = b.dataset.icon === icon;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on);
+  });
+  li.querySelectorAll('.swatch').forEach((b) => {
+    const on = b.dataset.color === color;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on);
+  });
+  const custom = li.querySelector('.room-emoji');
+  if (custom && document.activeElement !== custom) custom.value = ROOM_ICONS.includes(icon) ? '' : icon;
+}
+
+const roomRow = (name) => [...$$('#roomList .room')].find((r) => r.dataset.room === name);
+
+/** Save a change to a room's look and refresh everything that shows it. */
+function setRoomMeta(name, patch) {
+  db.rooms[name] = Object.assign({}, db.rooms[name], patch);
+  save();
+  const li = roomRow(name);
+  if (li) patchRoomRow(li, name); else renderRooms();
+  render();
+}
+
+function renameRoom(from, to) {
+  to = to.trim().slice(0, 40);
+  if (!to || to === from) return;
+  const exists = allRooms().includes(to);
+  if (exists && !confirm(t('confirmMergeRoom', { r: to }))) { renderRooms(); return; }
+  for (const x of db.tasks) if (x.category === from) x.category = to;
+  if (!exists) {
+    // Keep the room looking the same, even if its colour/icon were automatic (they depend on the name).
+    const m = roomMeta(from);
+    db.rooms[to] = { icon: m.icon, color: m.color };
+  } // when merging, the existing room's looks win
+  delete db.rooms[from];
+  if (catFilter === from) catFilter = to;
+  openRoom = to;
+  save();
+  const li = roomRow(from);
+  if (!exists && li) patchRoomRow(li, to); else renderRooms(); // a merge removes a row
+  render();
+}
+
+function deleteRoom(name) {
+  const n = db.tasks.filter((x) => x.category === name).length;
+  if (!confirm(t('confirmDeleteRoom', { r: name, n }))) return;
+  for (const x of db.tasks) if (x.category === name) x.category = '';
+  delete db.rooms[name];
+  if (catFilter === name) catFilter = null;
+  openRoom = null;
+  save();
+  renderRooms();
+  render();
+}
+
+function addRoom() {
+  const input = $('#newRoom');
+  const name = input.value.trim().slice(0, 40);
+  input.value = '';
+  if (!name) return;
+  if (!db.rooms[name]) db.rooms[name] = {};
+  openRoom = name;
+  save();
+  renderRooms();
+  render();
+  const row = roomRow(name);
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+const roomOf = (el) => el.closest('.room').dataset.room;
+
+$('#roomList').addEventListener('click', (e) => {
+  const li = e.target.closest('.room');
+  if (!li) return;
+  const name = roomOf(li);
+  if (e.target.closest('[data-toggle-room]')) {
+    openRoom = openRoom === name ? null : name;
+    renderRooms();
+    const row = roomRow(name);
+    if (row) row.querySelector('.room-head').focus();
+    return;
+  }
+  const ic = e.target.closest('[data-icon]');
+  if (ic) { setRoomMeta(name, { icon: ic.dataset.icon }); return; }
+  const sw = e.target.closest('[data-color]');
+  if (sw) { setRoomMeta(name, { color: sw.dataset.color }); return; }
+  if (e.target.closest('[data-delete-room]')) deleteRoom(name);
+});
+$('#roomList').addEventListener('change', (e) => {
+  const li = e.target.closest('.room');
+  if (!li) return;
+  const name = roomOf(li);
+  if (e.target.matches('.room-rename')) renameRoom(name, e.target.value);
+  else if (e.target.matches('.room-emoji')) {
+    setRoomMeta(name, { icon: firstGrapheme(e.target.value) });
+  }
+});
+$('#roomList').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('.room-rename, .room-emoji')) { e.preventDefault(); e.target.blur(); }
+});
+$('#newRoom').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRoom(); } });
+$('#addRoomBtn').addEventListener('click', addRoom);
+$('#roomsBtn').addEventListener('click', () => {
+  openRoom = null;
+  renderRooms();
+  rdlg.showModal();
+});
+
 $('#exportBtn').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1213,6 +1633,7 @@ $('#importFile').addEventListener('change', async (e) => {
     const data = normalize(JSON.parse(await file.text()));
     if (!confirm(t('importConfirm', { n: data.tasks.length }))) return;
     db.tasks = data.tasks;
+    db.rooms = data.rooms; // room icons/colours come with the backup (older backups: none)
     save();
     render();
     sdlg.close();
@@ -1224,6 +1645,7 @@ $('#importFile').addEventListener('change', async (e) => {
 $('#wipeBtn').addEventListener('click', () => {
   if (!confirm(t('wipeConfirm'))) return;
   db.tasks = [];
+  db.rooms = {};
   save();
   render();
   sdlg.close();
@@ -1254,7 +1676,7 @@ render();
 // or when an exact time on an open task due today has just passed (it turns orange).
 let lastMinute = nowMinutes();
 const checkDay = () => {
-  if (dragging()) return; // don't rebuild the list under a finger; check again on the next tick
+  if (dragging() || drag) return; // don't rebuild the list under a finger; check again on the next tick
   const m = nowMinutes();
   // Same boundary as itemHTML: a time counts as passed from the minute after it (rank < now).
   const timePassed = db.tasks.some((x) => !x.done && x.due === today && x.time

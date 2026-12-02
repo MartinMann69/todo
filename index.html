@@ -84,8 +84,7 @@
         <div class="field-row">
           <label class="field grow">
             <span data-i18n="category">Category</span>
-            <input id="fCategory" list="catList" maxlength="40" data-i18n-ph="categoryPh" autocomplete="off">
-            <datalist id="catList"></datalist>
+            <input id="fCategory" maxlength="40" data-i18n-ph="categoryPh" autocomplete="off">
           </label>
           <label class="field">
             <span data-i18n="priority">Priority</span>
@@ -96,6 +95,7 @@
             </select>
           </label>
         </div>
+        <div id="catPicks" class="chips picks" role="group" aria-label="Rooms" data-i18n-aria="rooms"></div>
 
         <label class="field">
           <span data-i18n="repeat">Repeat</span>
@@ -248,6 +248,8 @@
         <span data-i18n="swipeSetting">Swipe gestures (right = done, left = tomorrow)</span>
       </label>
 
+      <button type="button" id="roomsBtn" class="btn" data-i18n="manageRooms">Rooms &amp; categories</button>
+
       <button type="button" id="installBtn" class="btn" hidden data-i18n="install">Install app</button>
 
       <h3 data-i18n="data">Data</h3>
@@ -259,6 +261,25 @@
       </div>
       <button type="button" id="wipeBtn" class="danger-btn" data-i18n="wipe">Delete all data</button>
       <p class="hint version">v<span id="appVersion"></span></p>
+    </div>
+  </dialog>
+
+  <!-- Rooms (categories): icon, colour, rename, delete -->
+  <dialog id="roomsDialog" class="sheet">
+    <div class="sheet-head">
+      <span></span>
+      <h2 data-i18n="rooms">Rooms</h2>
+      <button type="button" class="text-btn strong" data-close data-i18n="close">Close</button>
+    </div>
+    <div class="sheet-body">
+      <ul id="roomList" class="room-list"></ul>
+      <p id="noRooms" class="hint" data-i18n="noRooms" hidden></p>
+      <div class="field">
+        <div class="cl-add">
+          <input id="newRoom" maxlength="40" data-i18n-ph="addRoom" aria-label="Add room" data-i18n-aria="addRoom" autocomplete="off" enterkeyhint="done">
+          <button type="button" id="addRoomBtn" class="cl-add-btn" aria-label="Add room" data-i18n-aria="addRoom">+</button>
+        </div>
+      </div>
     </div>
   </dialog>
 
