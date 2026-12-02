@@ -73,7 +73,7 @@
         <div id="quickActions" class="quick-actions" hidden>
           <button type="button" data-action="done" class="qa qa-done"><span>✓</span> <span data-i18n="markDone">Done</span></button>
           <button type="button" data-action="skip" class="qa"><span>⤼</span> <span data-i18n="skip">Skip</span></button>
-          <button type="button" data-action="postpone" class="qa"><span>→</span> <span data-i18n="postpone">Tomorrow</span></button>
+          <button type="button" data-action="postpone" class="qa"><span>→</span> <span id="qaPostponeLabel" data-i18n="postpone">Tomorrow</span></button>
         </div>
 
         <label class="field">
@@ -119,6 +119,24 @@
           <input id="fStart" type="date">
           <small id="fStartHint" class="hint" data-i18n="dateHint">Leave empty for "anytime"</small>
         </label>
+
+        <div class="field-row">
+          <label class="field grow">
+            <span data-i18n="timeOfDay">Time of day</span>
+            <select id="fTime">
+              <option value="" data-i18n="t_none">Any time</option>
+              <option value="morning" data-i18n="t_morning">Morning</option>
+              <option value="midday" data-i18n="t_midday">Midday</option>
+              <option value="afternoon" data-i18n="t_afternoon">Afternoon</option>
+              <option value="evening" data-i18n="t_evening">Evening</option>
+              <option value="exact" data-i18n="t_exact">Exact time…</option>
+            </select>
+          </label>
+          <label class="field" id="fTimeExactWrap" hidden>
+            <span data-i18n="t_clock">Time</span>
+            <input id="fTimeExact" type="time">
+          </label>
+        </div>
 
         <div id="recurBox" class="recur" hidden>
           <div class="recur-row">
@@ -224,6 +242,10 @@
       <label class="check-row">
         <input id="sAutoComplete" type="checkbox">
         <span data-i18n="autoComplete">Complete a task when all checklist items are ticked</span>
+      </label>
+      <label class="check-row">
+        <input id="sSwipe" type="checkbox">
+        <span data-i18n="swipeSetting">Swipe gestures (right = done, left = tomorrow)</span>
       </label>
 
       <button type="button" id="installBtn" class="btn" hidden data-i18n="install">Install app</button>

@@ -1,10 +1,11 @@
 import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
-  lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week', collapsed: ['finished'],
+  lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',
+  swipe: true, swipeTipShown: false, collapsed: ['finished'],
 };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -12,6 +13,12 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// Time of day: a task's time is null, a slot name, or an exact 'HH:MM'.
+// (Defined before load(), which validates stored times.)
+const TIME_SLOTS = { morning: 8 * 60, midday: 12 * 60, afternoon: 15 * 60, evening: 19 * 60 };
+const TIME_ICONS = { morning: '🌅', midday: '☀️', afternoon: '🌤️', evening: '🌙' };
+const EXACT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 let db = load();
 let lang = 'en';
@@ -32,9 +39,26 @@ function normalize(d) {
     x.checklist = (Array.isArray(x.checklist) ? x.checklist : [])
       .filter((c) => c && typeof c.text === 'string' && c.text.trim())
       .map((c) => ({ id: String(c.id || uid()), text: c.text, done: !!c.done }));
+    x.time = validTime(x.time);
   }
   return d;
 }
+
+/* ----- time of day ----- */
+
+function validTime(v) {
+  return (typeof v === 'string' && (v in TIME_SLOTS || EXACT_TIME.test(v))) ? v : null;
+}
+
+/** Minutes since midnight used for sorting; tasks without a time sort after timed ones. */
+function timeRank(x) {
+  if (!x.time) return 24 * 60;
+  if (x.time in TIME_SLOTS) return TIME_SLOTS[x.time];
+  const [h, m] = x.time.split(':').map(Number);
+  return h * 60 + m;
+}
+
+const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 
 function load() {
   try {
@@ -91,6 +115,13 @@ function rel(k) {
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** "🌅 Morning" / "🕒 14:30" (locale-formatted). */
+function timeLabel(v) {
+  if (v in TIME_SLOTS) return `${TIME_ICONS[v]} ${t('t_' + v)}`;
+  const [h, m] = v.split(':').map(Number);
+  return `🕒 ${dtf({ hour: 'numeric', minute: '2-digit' }).format(new Date(2024, 0, 1, h, m))}`;
+}
+
 const helpers = { isoWeekday: S.isoWeekday, nthOfMonth: S.nthOfMonth, parse: S.parse };
 const describe = (x) => describeRepeat(lang, x, fmt, helpers);
 
@@ -112,7 +143,7 @@ function applyTheme() {
 /* ================= task actions ================= */
 
 let toastTimer = null;
-function toast(msg, undo) {
+function toast(msg, undo, ms) {
   const el = $('#toast');
   $('#toastMsg').textContent = msg;
   const btn = $('#toastUndo');
@@ -120,7 +151,7 @@ function toast(msg, undo) {
   btn.onclick = () => { el.hidden = true; undo(); };
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 6000 : 3000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms || (undo ? 6000 : 3000));
 }
 
 /** Snapshot a task so any action can be undone. */
@@ -186,9 +217,14 @@ function uncomplete(x) {
   render();
 }
 
+/** Date a task moves to when postponed: tomorrow, or one more day if it's already planned later. */
+const postponeTarget = (x) => S.addDays(S.maxKey(x.due || today, today), 1);
+
 function postpone(x) {
-  const undo = withUndo(x, () => { x.due = S.addDays(today, 1); });
-  animateOut(x.id, () => { render(); toast(t('toastPostponed'), undo); });
+  const target = postponeTarget(x);
+  const undo = withUndo(x, () => { x.due = target; });
+  const msg = target === S.addDays(today, 1) ? t('toastPostponed') : t('toastPostponedTo', { d: rel(target) });
+  animateOut(x.id, () => { render(); toast(msg, undo); });
 }
 
 function removeTask(x) {
@@ -213,13 +249,15 @@ function animateOut(id, done) {
 /* ================= rendering ================= */
 
 const byPrioTitle = (a, b) => b.priority - a.priority || a.title.localeCompare(b.title, locale());
-const byDue = (a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || byPrioTitle(a, b);
+/** Within a day: by time of day first (untimed last), then priority and title. */
+const byTime = (a, b) => timeRank(a) - timeRank(b) || byPrioTitle(a, b);
+const byDue = (a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0) || byTime(a, b);
 
 function classify() {
   const active = db.tasks.filter((x) => !x.done);
   return {
     overdue: active.filter((x) => x.due && x.due < today).sort(byDue),
-    today: active.filter((x) => x.due === today).sort(byPrioTitle),
+    today: active.filter((x) => x.due === today).sort(byTime),
     anytime: active.filter((x) => !x.due).sort(byPrioTitle),
     upcoming: active.filter((x) => x.due && x.due > today).sort(byDue),
     doneToday: db.tasks.filter((x) => x.history[0] && x.history[0].date === today && x.history[0].action === 'done')
@@ -244,6 +282,12 @@ function itemHTML(x, ctx) {
   if (checked) cls.push('is-done');
 
   const meta = [];
+  if (x.time) {
+    // An exact time that has passed is highlighted on open rows (overdue tasks: always).
+    const passed = !ghost && !checked && x.due && EXACT_TIME.test(x.time)
+      && (x.due < today || (x.due === today && timeRank(x) < nowMinutes()));
+    meta.push(`<span class="time${passed ? ' soon' : ''}">${esc(timeLabel(x.time))}</span>`);
+  }
   if (x.category) meta.push(`<span class="cat">${esc(x.category)}</span>`);
 
   if (ctx === 'proj') {
@@ -288,7 +332,13 @@ function itemHTML(x, ctx) {
   const note = x.notes ? `<div class="t-notes">${esc(x.notes.split('\n')[0])}</div>` : '';
   const flag = x.priority === 2 ? '<span class="prio-flag">!</span>' : '';
 
-  return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}">
+  // Open, real rows can be swiped: right = done, left = postpone.
+  const swipeAttrs = !ghost && !checked && db.settings.swipe
+    ? ` data-swipe data-sr="${esc('✓ ' + t('markDone'))}" data-sl="${esc((postponeTarget(x) === S.addDays(today, 1) ? t('postpone') : t('plusOneDay')) + ' →')}"`
+    : '';
+
+  return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}"${swipeAttrs}>
+   <div class="row">
     ${ghost
     ? `<button class="check" disabled tabindex="-1" aria-label="${esc(t(ctx === 'hist' ? 'hDone' : 'planned'))}"></button>`
     : `<button class="check" aria-label="${esc(t(checked ? 'undo' : 'markDone'))}"></button>`}
@@ -300,6 +350,7 @@ function itemHTML(x, ctx) {
       ${meta.length ? `<div class="t-meta">${meta.join('')}</div>` : ''}
       ${sub}
     </div>
+   </div>
   </li>`;
 }
 
@@ -412,7 +463,7 @@ function weekView() {
   }).join('');
 
   const sections = days.map((d) => {
-    const items = byDay.get(d).sort((a, b) => a.order - b.order || byPrioTitle(a.x, b.x));
+    const items = byDay.get(d).sort((a, b) => a.order - b.order || byTime(a.x, b.x));
     const label = `${cap(fmt.wdLong(S.isoWeekday(d)))}, ${fmt.date(d)}`;
     const tag = d === today ? `<span class="day-tag">${esc(cap(t('rToday')))}</span>` : '';
     return `<section class="section day${d === today ? ' is-today' : ''}${d < today ? ' is-past' : ''}" id="day-${d}">
@@ -445,6 +496,7 @@ function modeSwitchHTML(mode) {
 }
 
 function render() {
+  cancelSwipe(); // the row under the finger is about to be replaced
   today = S.todayKey();
   const c = classify();
   const list = $('#list');
@@ -508,6 +560,7 @@ function render() {
 
   $('#viewSubtitle').textContent = sub;
   list.innerHTML = html;
+  maybeShowSwipeTip();
 }
 
 function setBadge(sel, n) {
@@ -529,6 +582,8 @@ function renderCategoryChips() {
 /* ================= list events ================= */
 
 $('#list').addEventListener('click', (e) => {
+  // A swipe ends with a click on the row; don't also tick it or open the editor.
+  if (Date.now() - swipedAt < 400) return;
   const mode = e.target.closest('[data-mode]');
   if (mode) {
     db.settings.upcomingMode = mode.dataset.mode;
@@ -615,6 +670,108 @@ function toggleChecklistItem(x, itemId) {
   }
 }
 
+/* ----- swipe gestures: right = done, left = postpone ----- */
+
+let swipe = null;   // the pointer currently down on a swipeable row
+let swipedAt = 0;   // when the last swipe ended (to swallow the click that follows)
+
+/** True while a row is actually being dragged sideways. */
+const dragging = () => !!(swipe && swipe.axis === 'x' && swipe.li.isConnected);
+
+function resetSwipe(li) {
+  const row = li.querySelector('.row');
+  row.style.transition = '';
+  row.style.transform = '';
+  li.classList.remove('swiping', 'swipe-r', 'swipe-l', 'armed');
+}
+
+/** Abort the current gesture without acting (e.g. the list is about to be rebuilt). */
+function cancelSwipe() {
+  if (!swipe) return;
+  if (swipe.axis === 'x') {
+    swipedAt = Date.now();
+    if (swipe.li.isConnected) resetSwipe(swipe.li);
+  }
+  swipe = null;
+}
+
+$('#list').addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  cancelSwipe(); // a leftover gesture whose pointerup never arrived must not block new ones
+  const li = e.target.closest('.task[data-swipe]');
+  if (!li || li.classList.contains('leaving')) return;
+  const x = find(li.dataset.id);
+  if (!x) return;
+  swipe = {
+    li, row: li.querySelector('.row'), id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, axis: null, armed: false,
+    // State at the start, to make sure the task hasn't changed by the time we act on it.
+    taskId: x.id, due: x.due, hist: x.history.length,
+  };
+});
+
+$('#list').addEventListener('pointermove', (e) => {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  if (!swipe.li.isConnected) { swipe = null; return; }
+  const dx = e.clientX - swipe.x;
+  const dy = e.clientY - swipe.y;
+  if (!swipe.axis) {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return; // not a gesture yet
+    swipe.axis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+    if (swipe.axis === 'y') { swipe = null; return; } // vertical: let the page scroll
+    cancelAutoComplete(); // the swipe decides now, not a pending checklist auto-complete
+    try { swipe.li.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+    swipe.li.classList.add('swiping');
+    swipe.row.style.transition = 'none';
+  }
+  swipe.dx = dx;
+  swipe.row.style.transform = `translateX(${dx}px)`;
+  swipe.li.classList.toggle('swipe-r', dx > 0);
+  swipe.li.classList.toggle('swipe-l', dx < 0);
+  const armed = Math.abs(dx) > swipeThreshold(swipe.li);
+  if (armed !== swipe.armed) {
+    swipe.armed = armed;
+    swipe.li.classList.toggle('armed', armed);
+    if (armed && navigator.vibrate) navigator.vibrate(10);
+  }
+});
+
+const swipeThreshold = (li) => Math.min(110, li.offsetWidth * 0.3);
+
+function endSwipe(e) {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const s = swipe;
+  swipe = null;
+  if (s.axis !== 'x') return;
+  swipedAt = Date.now();
+  if (!s.li.isConnected || s.li.classList.contains('leaving')) return; // row already gone or completing
+  if (!s.armed || e.type !== 'pointerup') { resetSwipe(s.li); return; }
+  // Fly the row out in the swipe direction, then act (complete/postpone animate and re-render).
+  s.row.style.transition = 'transform .18s ease-out';
+  s.row.style.transform = `translateX(${s.dx > 0 ? '' : '-'}${s.li.offsetWidth}px)`;
+  setTimeout(() => {
+    // Act only if the task is still exactly as it was when the swipe began (not completed by a
+    // checklist auto-complete, undone, deleted or changed meanwhile); otherwise just redraw.
+    const x = find(s.taskId);
+    if (!x || x.done || x.due !== s.due || x.history.length !== s.hist) { render(); return; }
+    if (s.dx > 0) complete(x, 'done'); else postpone(x);
+  }, 160);
+}
+// On window, so a release outside the list (tab bar, header, outside the window) still ends the gesture.
+window.addEventListener('pointerup', endSwipe);
+window.addEventListener('pointercancel', endSwipe);
+
+/** One-time hint so the gesture can be discovered. */
+function maybeShowSwipeTip() {
+  if (db.settings.swipeTipShown || !db.settings.swipe || !$('.task[data-swipe]')) return;
+  setTimeout(() => {
+    // Never push away another message (e.g. one with an Undo button); try again on a later render.
+    if (db.settings.swipeTipShown || !$('#toast').hidden || dlg.open) return;
+    db.settings.swipeTipShown = true;
+    save();
+    toast(t('swipeTip'), null, 7000);
+  }, 800);
+}
+
 $('#list').addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.t-main')) {
     e.preventDefault();
@@ -646,7 +803,7 @@ const F = {
   title: $('#fTitle'), category: $('#fCategory'), priority: $('#fPriority'), preset: $('#fPreset'),
   start: $('#fStart'), every: $('#fEvery'), unit: $('#fUnit'), fromDone: $('#fFromDone'),
   endType: $('#fEndType'), endDate: $('#fEndDate'), endCount: $('#fEndCount'),
-  due: $('#fDue'), notes: $('#fNotes'),
+  due: $('#fDue'), notes: $('#fNotes'), time: $('#fTime'), timeExact: $('#fTimeExact'),
 };
 let editing = null;
 let weekdays = new Set();
@@ -856,6 +1013,10 @@ function openEditor(x = null) {
   F.category.value = x ? x.category || '' : (catFilter || '');
   F.priority.value = String(x ? x.priority : 1);
   F.notes.value = x ? x.notes || '' : '';
+  const tm = x ? x.time : null;
+  F.time.value = !tm ? '' : (tm in TIME_SLOTS ? tm : 'exact');
+  F.timeExact.value = tm && EXACT_TIME.test(tm) ? tm : '';
+  updateTimeUI();
   F.start.value = x ? x.start || '' : (view === 'upcoming' ? S.addDays(today, 1) : today);
 
   const s = F.start.value || today;
@@ -875,6 +1036,8 @@ function openEditor(x = null) {
   const active = x && !x.done;
   $('#quickActions').hidden = !active;
   $('#quickActions [data-action="skip"]').hidden = !(x && x.repeat);
+  // "Tomorrow" for tasks due today or earlier, "+1 day" for tasks already planned later.
+  $('#qaPostponeLabel').textContent = t(active && postponeTarget(x) !== S.addDays(today, 1) ? 'plusOneDay' : 'postpone');
   $('#fDueWrap').hidden = !(active && x.repeat);
   F.due.value = x && x.due ? x.due : '';
   $('#deleteBtn').hidden = !x;
@@ -922,6 +1085,7 @@ function saveEditor() {
     category: F.category.value.trim(),
     priority: parseInt(F.priority.value, 10),
     notes: F.notes.value.trim(),
+    time: readTime(),
     checklist,
     repeat,
     start,
@@ -953,6 +1117,21 @@ function saveEditor() {
 
 $('#taskForm').addEventListener('submit', (e) => { e.preventDefault(); saveEditor(); });
 F.title.addEventListener('input', () => F.title.classList.remove('invalid'));
+
+/* ----- time of day in the editor ----- */
+function updateTimeUI() {
+  $('#fTimeExactWrap').hidden = F.time.value !== 'exact';
+}
+/** null, a slot name, or 'HH:MM' ("Exact time" without a time counts as none). */
+const readTime = () => (F.time.value === 'exact' ? validTime(F.timeExact.value) : validTime(F.time.value));
+
+F.time.addEventListener('change', () => {
+  updateTimeUI();
+  if (F.time.value === 'exact') {
+    if (!F.timeExact.value) F.timeExact.value = '09:00';
+    F.timeExact.focus();
+  }
+});
 
 F.preset.addEventListener('change', () => { applyPreset(F.preset.value); updateFormUI(); });
 
@@ -1008,12 +1187,14 @@ $('#settingsBtn').addEventListener('click', () => {
   $('#sTheme').value = db.settings.theme;
   $('#sOverdueInToday').checked = db.settings.overdueInToday;
   $('#sAutoComplete').checked = db.settings.autoComplete;
+  $('#sSwipe').checked = db.settings.swipe;
   sdlg.showModal();
 });
 $('#sLang').addEventListener('change', (e) => { db.settings.lang = e.target.value; save(); applyLanguage(); render(); });
 $('#sTheme').addEventListener('change', (e) => { db.settings.theme = e.target.value; save(); applyTheme(); });
 $('#sOverdueInToday').addEventListener('change', (e) => { db.settings.overdueInToday = e.target.checked; save(); render(); });
 $('#sAutoComplete').addEventListener('change', (e) => { db.settings.autoComplete = e.target.checked; save(); });
+$('#sSwipe').addEventListener('change', (e) => { db.settings.swipe = e.target.checked; save(); render(); });
 
 $('#exportBtn').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
@@ -1069,8 +1250,18 @@ applyTheme();
 applyLanguage();
 render();
 
-// Re-render when the day changes (app left open overnight or resumed from background).
-const checkDay = () => { if (S.todayKey() !== today) render(); };
+// Re-render when the day changes (app left open overnight or resumed from background),
+// or when an exact time on an open task due today has just passed (it turns orange).
+let lastMinute = nowMinutes();
+const checkDay = () => {
+  if (dragging()) return; // don't rebuild the list under a finger; check again on the next tick
+  const m = nowMinutes();
+  // Same boundary as itemHTML: a time counts as passed from the minute after it (rank < now).
+  const timePassed = db.tasks.some((x) => !x.done && x.due === today && x.time
+    && EXACT_TIME.test(x.time) && timeRank(x) >= lastMinute && timeRank(x) < m);
+  lastMinute = m;
+  if (S.todayKey() !== today || timePassed) render();
+};
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
 setInterval(checkDay, 60 * 1000);
 

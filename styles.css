@@ -123,12 +123,33 @@ button { cursor: pointer; }
 ul.tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
 .task {
-  display: flex; align-items: flex-start; gap: 4px;
+  position: relative; overflow: hidden;
   background: var(--surface); border-radius: var(--radius);
   box-shadow: var(--shadow); border: 1px solid var(--border);
   border-left: 4px solid transparent;
   transition: opacity .25s, transform .25s;
 }
+/* The row is the part that slides when swiping; the coloured hint shows behind it. */
+.task .row {
+  position: relative; z-index: 1;
+  display: flex; align-items: flex-start; gap: 4px;
+  background: var(--surface);
+  transition: transform .2s ease-out;
+}
+.task[data-swipe] { touch-action: pan-y; }
+/* .task clips its edges (overflow: hidden), so draw the check's focus ring inside it */
+.task .check:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 12px; }
+.task.swiping { user-select: none; -webkit-user-select: none; }
+.task.swipe-r { background: var(--ok); }
+.task.swipe-l { background: var(--warn); }
+.task.swipe-r::before, .task.swipe-l::after {
+  position: absolute; top: 50%; transform: translateY(-50%) scale(.9);
+  color: #fff; font-weight: 700; font-size: .95rem; opacity: .75; transition: transform .12s, opacity .12s;
+}
+.task.swipe-r::before { content: attr(data-sr); left: 16px; }
+.task.swipe-l::after { content: attr(data-sl); right: 16px; }
+.task.armed::before, .task.armed::after { opacity: 1; transform: translateY(-50%) scale(1.08); }
+.t-meta .time { font-weight: 600; }
 .task.prio-2 { border-left-color: var(--danger); }
 .task.prio-0 .t-title { color: var(--muted); }
 .task.leaving { opacity: 0; transform: translateX(30px); }

@@ -55,6 +55,11 @@ export const STR = {
     prevWeek: 'Previous week', nextWeek: 'Next week', thisWeek: 'Go to this week', backToThisWeek: 'tap for this week',
     nothingPlanned: 'Nothing planned', planned: 'Planned', approx: 'approx. date',
     weekOpenThis: ['1 open task this week', '{n} open tasks this week'], weekOpen: ['1 task planned', '{n} tasks planned'],
+    timeOfDay: 'Time of day', t_none: 'Any time', t_morning: 'Morning', t_midday: 'Midday', t_afternoon: 'Afternoon',
+    t_evening: 'Evening', t_exact: 'Exact time…', t_clock: 'Time',
+    plusOneDay: '+1 day', toastPostponedTo: 'Moved to {d}',
+    swipeSetting: 'Swipe gestures (right = done, left = tomorrow)',
+    swipeTip: 'Tip: swipe a task right to finish it, or left to move it to tomorrow.',
   },
 
   de: {
@@ -111,6 +116,11 @@ export const STR = {
     prevWeek: 'Vorherige Woche', nextWeek: 'Nächste Woche', thisWeek: 'Zur aktuellen Woche', backToThisWeek: 'tippen für diese Woche',
     nothingPlanned: 'Nichts geplant', planned: 'Geplant', approx: 'ungefähres Datum',
     weekOpenThis: ['1 offene Aufgabe diese Woche', '{n} offene Aufgaben diese Woche'], weekOpen: ['1 Aufgabe geplant', '{n} Aufgaben geplant'],
+    timeOfDay: 'Tageszeit', t_none: 'Egal wann', t_morning: 'Morgens', t_midday: 'Mittags', t_afternoon: 'Nachmittags',
+    t_evening: 'Abends', t_exact: 'Genaue Uhrzeit…', t_clock: 'Uhrzeit',
+    plusOneDay: '+1 Tag', toastPostponedTo: 'Verschoben auf {d}',
+    swipeSetting: 'Wischgesten (rechts = erledigt, links = auf morgen)',
+    swipeTip: 'Tipp: Wische eine Aufgabe nach rechts, um sie abzuhaken, oder nach links, um sie auf morgen zu verschieben.',
   },
 };
 

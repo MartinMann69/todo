@@ -16,6 +16,8 @@ It is an installable web app (PWA): open it in Chrome on your phone and choose *
   until you do it. A repeating task only ever appears **once** — missed occurrences are collapsed and shown as "missed 3×".
   When you finally complete it, the next due date jumps to the next future occurrence.
 - **Skip** an occurrence, **move to tomorrow**, or change the next due date by hand.
+- **Swipe** a task right to finish it, left to move it to tomorrow (can be turned off in Settings).
+- **Time of day**: morning, midday, afternoon, evening or an exact time — tasks are sorted by it within each day.
 - Tabs: Today · Overdue · Upcoming · All (with search and category filter).
 - **Week view** (in *Upcoming*, switchable to a plain list): Monday–Sunday with every day a repeating task is planned on
   (future dates shown faded), overdue tasks on today, and what you finished on past days. Browse weeks with ‹ ›.
