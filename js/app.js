@@ -1,7 +1,8 @@
 import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
+import { createHouse, normalizeHouse, emptyHouse } from './house.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
   lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',
@@ -45,6 +46,7 @@ function normalize(d) {
     if (!Number.isFinite(x.order)) delete x.order;
     x.category = typeof x.category === 'string' ? x.category.trim() : '';
   }
+  d.house = normalizeHouse(d.house); // the Home tab's floor plan
   // Room (category) looks: { [name]: { icon?: string, color?: string } }
   const rooms = d.rooms && typeof d.rooms === 'object' && !Array.isArray(d.rooms) ? d.rooms : {};
   d.rooms = {};
@@ -378,7 +380,7 @@ function itemHTML(x, ctx) {
     const missed = S.missedCount(x, today);
     if (missed > 1) s += ' · ' + t('missed', { n: missed });
     meta.push(`<span class="late">${esc(s)}</span>`);
-  } else if (ctx === 'all') {
+  } else if (ctx === 'all' || ctx === 'room') {
     if (x.due) meta.push(`<span class="${x.due === today ? 'soon' : ''}">${esc(t('dueRel', { d: rel(x.due) }))}</span>`);
     else meta.push(`<span>${esc(t('noDate'))}</span>`);
   }
@@ -610,6 +612,9 @@ function render() {
     else if (!open) html += emptyHTML(c.doneToday.length ? '🎉' : '☀️', t('emptyToday'));
     html += sectionHTML('anytime', t('anytime'), c.anytime, 'anytime');
     html += sectionHTML('doneToday', t('doneToday'), c.doneToday, 'done');
+  } else if (view === 'house') {
+    sub = house.subtitle();
+    html = house.viewHTML();
   } else if (view === 'overdue') {
     sub = c.overdue.length ? t('overdueCount', { n: c.overdue.length }) : '';
     html = c.overdue.length ? groupedByDate(c.overdue, 'overdue') : emptyHTML('👌', t('emptyOverdue'));
@@ -672,6 +677,7 @@ function renderCategoryChips() {
 $('#list').addEventListener('click', (e) => {
   // A swipe ends with a click on the row; don't also tick it or open the editor.
   if (Date.now() - swipedAt < 400) return;
+  if (view === 'house' && house.onClick(e)) return; // Home tab controls
   const mode = e.target.closest('[data-mode]');
   if (mode) {
     db.settings.upcomingMode = mode.dataset.mode;
@@ -1238,7 +1244,8 @@ function openEditor(x = null) {
   $('#taskDialogTitle').textContent = t(x ? 'editTask' : 'newTask');
   F.title.value = x ? x.title : '';
   F.title.classList.remove('invalid');
-  F.category.value = x ? x.category || '' : (catFilter || '');
+  // New task: preset the room selected in the Home tab, or the room filtered in All.
+  F.category.value = x ? x.category || '' : ((view === 'house' && house.selectedCat()) || catFilter || '');
   F.priority.value = String(x ? x.priority : 1);
   F.notes.value = x ? x.notes || '' : '';
   const tm = x ? x.time : null;
@@ -1537,6 +1544,7 @@ function renameRoom(from, to) {
   const exists = allRooms().includes(to);
   if (exists && !confirm(t('confirmMergeRoom', { r: to }))) { renderRooms(); return; }
   for (const x of db.tasks) if (x.category === from) x.category = to;
+  house.renameCat(from, to);
   if (!exists) {
     // Keep the room looking the same, even if its colour/icon were automatic (they depend on the name).
     const m = roomMeta(from);
@@ -1555,6 +1563,7 @@ function deleteRoom(name) {
   const n = db.tasks.filter((x) => x.category === name).length;
   if (!confirm(t('confirmDeleteRoom', { r: name, n }))) return;
   for (const x of db.tasks) if (x.category === name) x.category = '';
+  house.removeCat(name);
   delete db.rooms[name];
   if (catFilter === name) catFilter = null;
   openRoom = null;
@@ -1630,10 +1639,13 @@ $('#importFile').addEventListener('change', async (e) => {
   e.target.value = '';
   if (!file) return;
   try {
-    const data = normalize(JSON.parse(await file.text()));
+    const raw = JSON.parse(await file.text());
+    const hasHouse = !!(raw && typeof raw === 'object' && raw.house);
+    const data = normalize(raw);
     if (!confirm(t('importConfirm', { n: data.tasks.length }))) return;
     db.tasks = data.tasks;
     db.rooms = data.rooms; // room icons/colours come with the backup (older backups: none)
+    if (hasHouse) db.house = data.house; // older backups have no floor plan: keep the current one
     save();
     render();
     sdlg.close();
@@ -1646,6 +1658,7 @@ $('#wipeBtn').addEventListener('click', () => {
   if (!confirm(t('wipeConfirm'))) return;
   db.tasks = [];
   db.rooms = {};
+  db.house = emptyHouse();
   save();
   render();
   sdlg.close();
@@ -1665,6 +1678,24 @@ $('#installBtn').addEventListener('click', async () => {
   $('#installBtn').hidden = true;
 });
 
+/* ================= Home tab (3D house) ================= */
+
+const house = createHouse({
+  db: () => db,
+  save,
+  render,
+  t,
+  esc,
+  roomMeta,
+  allRooms,
+  rel,
+  today: () => today,
+  itemHTML,
+  byDue,
+  toast,
+  openEditor: () => openEditor(null),
+});
+
 /* ================= startup ================= */
 
 $('#appVersion').textContent = VERSION;
@@ -1676,7 +1707,7 @@ render();
 // or when an exact time on an open task due today has just passed (it turns orange).
 let lastMinute = nowMinutes();
 const checkDay = () => {
-  if (dragging() || drag) return; // don't rebuild the list under a finger; check again on the next tick
+  if (dragging() || drag || house.isDragging()) return; // don't rebuild under a finger; check again next tick
   const m = nowMinutes();
   // Same boundary as itemHTML: a time counts as passed from the minute after it (rank < now).
   const timePassed = db.tasks.some((x) => !x.done && x.due === today && x.time

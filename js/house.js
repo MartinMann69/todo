@@ -1,0 +1,757 @@
+// The "Home" tab: a rough 3D model of the home (floors, rooms, stairs) that shows which
+// rooms need attention. Rooms are the app's categories, so tasks map to them by name.
+//
+// Data (db.house):
+//   { w, h,                         grid size of every floor, in cells
+//     floors: [{ id, name }],       index 0 = lowest floor
+//     items:  [{ id, floor, kind: 'room' | 'stairs', cat, x, y, w, h }] }   cat = room name
+
+import * as S from './schedule.js';
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+const WALL = 16;   // wall height in px
+const GAP = 150;   // vertical distance between floors in px
+const MIN_SIZE = 4;
+const MAX_W = 20;
+const MAX_H = 16;
+const STEPS = 7;   // steps drawn per staircase
+
+const COL = { red: '#ef4444', amber: '#f59e0b', green: '#22c55e', lime: '#84cc16', grey: '#94a3b8', wood: '#c8a27a' };
+
+export const emptyHouse = () => ({ w: 10, h: 8, floors: [], items: [] });
+
+function clampInt(v, lo, hi, dflt) {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+/** Sanitize stored/imported house data. */
+export function normalizeHouse(h) {
+  const out = emptyHouse();
+  if (!h || typeof h !== 'object') return out;
+  out.w = clampInt(h.w, MIN_SIZE, MAX_W, 10);
+  out.h = clampInt(h.h, MIN_SIZE, MAX_H, 8);
+  out.floors = (Array.isArray(h.floors) ? h.floors : [])
+    .filter((f) => f && f.id)
+    .map((f) => ({ id: String(f.id), name: String(f.name || '').slice(0, 30) }));
+  const ids = new Set(out.floors.map((f) => f.id));
+  out.items = (Array.isArray(h.items) ? h.items : [])
+    .filter((i) => i && i.id && ids.has(String(i.floor)))
+    .map((i) => {
+      const kind = i.kind === 'stairs' ? 'stairs' : 'room';
+      const w = clampInt(i.w, 1, out.w, 2);
+      const hh = clampInt(i.h, 1, out.h, 2);
+      return {
+        id: String(i.id), floor: String(i.floor), kind,
+        cat: kind === 'room' ? String(i.cat || '').trim().slice(0, 40) : '',
+        x: clampInt(i.x, 0, out.w - w, 0), y: clampInt(i.y, 0, out.h - hh, 0), w, h: hh,
+      };
+    })
+    .filter((i) => i.kind === 'stairs' || i.cat);
+  return out;
+}
+
+/* ---------- automatic setup ---------- */
+
+// Which kind of room a name describes (English and German); null = not a physical room.
+const KIND_RULES = [
+  ['attic', /attic|dachboden|dachgeschoss|speicher/i],
+  ['basement', /keller|basement|cellar|heizung|heizraum|boiler|vorrat|pantry/i],
+  ['laundry', /laundry|wäsche|waesche|waschk/i],
+  ['storage', /storage|abstell|lager/i],
+  ['wc', /\bwc\b|toilet/i],
+  ['bath', /bath|\bbad\b|badezimmer|dusch|shower/i],
+  ['kids', /\bkids?\b|kinder|child|baby|nursery/i],
+  ['bed', /bed|schlaf|guest|gäste|gaeste/i],
+  ['kitchen', /kitchen|küche|kueche/i],
+  ['living', /living|wohn|lounge|dining|esszimmer/i],
+  ['office', /office|büro|buero|arbeitszimmer|study/i],
+  ['hall', /hall|flur|diele|entrance|eingang|corridor/i],
+  ['garage', /garage/i],
+];
+const SIZES = {
+  living: [4, 3], kitchen: [3, 3], bed: [3, 3], kids: [3, 3], bath: [3, 2], wc: [2, 2], hall: [2, 3],
+  office: [3, 3], laundry: [3, 2], storage: [2, 2], garage: [3, 4], basement: [3, 3], attic: [4, 3],
+};
+// Floors a kind of room prefers, best first.
+const PREFERRED = {
+  basement: ['basement'], laundry: ['basement', 'ground'], storage: ['basement', 'attic', 'ground'],
+  attic: ['attic', 'upper', 'ground'], bed: ['upper', 'ground'], kids: ['upper', 'ground'], bath: ['upper', 'ground'],
+  wc: ['ground', 'upper'], kitchen: ['ground'], living: ['ground'], office: ['ground', 'upper'],
+  hall: ['ground'], garage: ['ground', 'basement'],
+};
+// Typical rooms for floors that would otherwise stay empty.
+const DEFAULTS = { basement: ['laundry', 'storage'], ground: ['kitchen', 'living', 'hall', 'wc'], upper: ['bed', 'bath', 'kids'], attic: ['attic'] };
+const LAYOUTS = {
+  one: ['ground'], two: ['ground', 'upper'], twoB: ['basement', 'ground', 'upper'], threeB: ['basement', 'ground', 'upper', 'attic'],
+};
+
+const kindOf = (name) => (KIND_RULES.find(([, re]) => re.test(name)) || [])[0] || null;
+
+/** First free spot for a w×h block on a floor, or null. */
+function findSpot(house, floorId, w, h, ignoreId) {
+  const busy = house.items.filter((i) => i.floor === floorId && i.id !== ignoreId);
+  for (let y = 0; y + h <= house.h; y++) {
+    for (let x = 0; x + w <= house.w; x++) {
+      if (!busy.some((b) => x < b.x + b.w && b.x < x + w && y < b.y + b.h && b.y < y + h)) return { x, y };
+    }
+  }
+  return null;
+}
+
+export function createHouse(app) {
+  // app: { db, save, render, t, esc, roomMeta, allRooms, rel, today, itemHTML, byDue, toast, openEditor }
+  const t = app.t;
+  const esc = app.esc;
+  const H = () => app.db().house;
+  const mode = () => app.db().settings.houseMode || 'status';
+
+  let floorSel = 'all'; // 'all' or a floor id
+  let rot = -38;        // view rotation (deg)
+  let tilt = 58;        // view tilt (deg)
+  let zoom = 1;
+  let selected = null;  // selected house item id
+  let cell = 26;        // px per grid cell in the 3D view (before zoom); adapts to the house size
+
+  /* ---------- room status ---------- */
+
+  function roomStatus(cat) {
+    const today = app.today();
+    let overdue = 0;
+    let dueToday = 0;
+    let open = 0;
+    let last = null;
+    for (const x of app.db().tasks) {
+      if (x.category !== cat) continue;
+      for (const h of x.history) if (h.action === 'done' && (!last || h.date > last)) last = h.date;
+      if (x.done) continue;
+      open++;
+      if (x.due && x.due < today) overdue++;
+      else if (x.due === today) dueToday++;
+    }
+    return { overdue, dueToday, open, last, days: last ? S.diffDays(last, today) : null };
+  }
+
+  function statusColor(st) {
+    if (mode() === 'last') {
+      if (st.days === null) return COL.grey;
+      return st.days <= 2 ? COL.green : st.days <= 7 ? COL.lime : st.days <= 14 ? COL.amber : COL.red;
+    }
+    if (!st.open) return COL.grey;
+    return st.overdue ? COL.red : st.dueToday ? COL.amber : COL.green;
+  }
+
+  const floorColor = (it, st) => (it.kind === 'stairs' ? COL.wood : mode() === 'colour' ? app.roomMeta(it.cat).color : statusColor(st));
+
+  /** "2 overdue · 1 today · last done 3 days ago" */
+  function statsText(st) {
+    const parts = [];
+    if (st.overdue) parts.push(t('overdueN', { n: st.overdue }));
+    if (st.dueToday) parts.push(t('todayN', { n: st.dueToday }));
+    if (!st.overdue && !st.dueToday && st.open) parts.push(t('openN', { n: st.open }));
+    parts.push(st.last ? t('lastDoneAgo', { d: app.rel(st.last) }) : t('neverDone'));
+    return parts.join(' · ');
+  }
+
+  const floorName = (id) => (H().floors.find((f) => f.id === id) || {}).name || '';
+  const placedCats = () => new Set(H().items.filter((i) => i.kind === 'room').map((i) => i.cat));
+
+  /* ---------- view ---------- */
+
+  function subtitle() {
+    if (!H().floors.length) return '';
+    const n = [...placedCats()].filter((c) => { const s = roomStatus(c); return s.overdue || s.dueToday; }).length;
+    return n ? t('roomsNeedAttention', { n }) : t('allRoomsOk');
+  }
+
+  function viewHTML() {
+    const h = H();
+    if (!h.floors.length) return setupHTML();
+    if (floorSel !== 'all' && !h.floors.some((f) => f.id === floorSel)) floorSel = 'all';
+    if (selected && !h.items.some((i) => i.id === selected)) selected = null;
+    return controlsHTML() + stageHTML() + legendHTML() + panelHTML();
+  }
+
+  function setupHTML() {
+    const b = (key) => `<button type="button" class="btn h-layout" data-hlayout="${key}">${esc(t('lay_' + key))}</button>`;
+    return `<div class="h-setup">
+      <div class="big">🏠</div>
+      <h2>${esc(t('houseSetupTitle'))}</h2>
+      <p>${esc(t('houseSetupText'))}</p>
+      <div class="h-layouts">${b('one')}${b('two')}${b('twoB')}${b('threeB')}</div>
+      <button type="button" class="text-btn" data-hlayout="empty">${esc(t('lay_empty'))}</button>
+    </div>`;
+  }
+
+  function controlsHTML() {
+    const floors = H().floors;
+    const chip = (id, label) => `<button type="button" class="chip-btn${floorSel === id ? ' active' : ''}" data-hfloor="${esc(id)}">${esc(label)}</button>`;
+    const m = mode();
+    const seg = (k) => `<button type="button" data-hmode="${k}" aria-pressed="${m === k}" class="${m === k ? 'on' : ''}">${esc(t('m_' + k))}</button>`;
+    return `<div class="chips h-floors">${floors.length > 1 ? chip('all', t('allFloors')) : ''}${floors.map((f) => chip(f.id, f.name)).join('')}</div>
+      <div class="h-bar">
+        <div class="seg h-mode" role="group">${seg('status')}${seg('last')}${seg('colour')}</div>
+        <button type="button" class="btn h-edit" data-hedit aria-label="${esc(t('editHome'))}" title="${esc(t('editHome'))}">✏️</button>
+      </div>`;
+  }
+
+  function stageHTML() {
+    const h = H();
+    const floors = floorSel === 'all' ? h.floors : h.floors.filter((f) => f.id === floorSel);
+    cell = Math.max(16, Math.min(34, Math.floor(210 / Math.max(h.w, h.h))));
+    const W = h.w * cell;
+    const D = h.h * cell;
+    const zc = ((floors.length - 1) * GAP) / 2;
+    // Never taller than ~55% of the screen: the stage captures touches, so the page must stay scrollable.
+    const height = Math.max(240, Math.min(560, 300 + (floors.length - 1) * 95, Math.round(window.innerHeight * 0.55)));
+    const html = floors.map((f, level) => {
+      const items = h.items.filter((i) => i.floor === f.id)
+        // far rooms first, so nearer ones are painted on top where depth sorting is ambiguous
+        .sort((a, b) => (a.x + a.w / 2 + a.y + a.h / 2) - (b.x + b.w / 2 + b.y + b.h / 2));
+      return `<div class="hfloor" style="transform: translateZ(${level * GAP}px)">
+        <div class="slab"></div>
+        <span class="flabel">${esc(f.name)}</span>
+        ${items.map(item3dHTML).join('')}
+      </div>`;
+    }).join('');
+    return `<div class="stage" data-hstage style="height:${height}px">
+      <div class="scene" style="width:${W}px;height:${D}px;--rot:${rot}deg;--tilt:${tilt}deg;--zoom:${zoom};--zc:${zc}px;--wh:${WALL}px">${html}</div>
+      <div class="stage-btns">
+        <button type="button" data-hview="left" aria-label="${esc(t('rotateLeft'))}">⟲</button>
+        <button type="button" data-hview="right" aria-label="${esc(t('rotateRight'))}">⟳</button>
+        <button type="button" data-hview="out" aria-label="${esc(t('zoomOut'))}">−</button>
+        <button type="button" data-hview="in" aria-label="${esc(t('zoomIn'))}">+</button>
+        <button type="button" data-hview="reset" aria-label="${esc(t('resetView'))}">⌂</button>
+      </div>
+    </div>`;
+  }
+
+  function item3dHTML(it) {
+    const box = `left:${it.x * cell}px;top:${it.y * cell}px;width:${it.w * cell}px;height:${it.h * cell}px`;
+    if (it.kind === 'stairs') {
+      const steps = Array.from({ length: STEPS }, (_, i) => `<i class="step" style="top:${(i * 100) / STEPS}%;height:${100 / STEPS}%;transform:translateZ(${Math.round(((i + 1) * GAP) / STEPS)}px)"></i>`).join('');
+      return `<div class="r3d stairs" data-hroom="${esc(it.id)}" style="${box}">${steps}</div>`;
+    }
+    const st = roomStatus(it.cat);
+    const { icon, color } = app.roomMeta(it.cat);
+    const due = st.overdue + st.dueToday;
+    return `<div class="r3d${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)};--rc:${color}">
+      <i class="wall wn"></i><i class="wall ws"></i><i class="wall ww"></i><i class="wall we"></i>
+      <span class="lbl">${icon ? `${esc(icon)} ` : ''}${esc(it.cat)}${due ? ` <b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
+    </div>`;
+  }
+
+  function legendHTML() {
+    const m = mode();
+    if (m === 'colour') return '';
+    const item = (c, k) => `<span><i style="background:${c}"></i>${esc(t(k))}</span>`;
+    const items = m === 'last'
+      ? [item(COL.green, 'lg_recent'), item(COL.lime, 'lg_week'), item(COL.amber, 'lg_2weeks'), item(COL.red, 'lg_long'), item(COL.grey, 'lg_never')]
+      : [item(COL.red, 'lg_overdue'), item(COL.amber, 'lg_today'), item(COL.green, 'lg_ok'), item(COL.grey, 'lg_none')];
+    return `<div class="h-legend">${items.join('')}</div>`;
+  }
+
+  function panelHTML() {
+    const it = selected && H().items.find((i) => i.id === selected);
+    return it && it.kind === 'room' ? roomPanelHTML(it) : attentionHTML();
+  }
+
+  function roomCardHead(it, st, closeBtn) {
+    const { icon, color } = app.roomMeta(it.cat);
+    return `<div class="h-card">
+      <span class="room-icon" style="--c:${color}">${icon ? esc(icon) : ''}</span>
+      <span class="h-card-main"><b>${esc(it.cat)}</b><small>${esc(floorName(it.floor))} · ${esc(statsText(st))}</small></span>
+      ${closeBtn ? `<button type="button" class="icon-btn" data-hclose aria-label="${esc(t('close'))}">✕</button>` : ''}
+    </div>`;
+  }
+
+  function roomPanelHTML(it) {
+    const st = roomStatus(it.cat);
+    const tasks = app.db().tasks.filter((x) => !x.done && x.category === it.cat)
+      .sort((a, b) => (a.due && b.due ? app.byDue(a, b) : a.due ? -1 : b.due ? 1 : 0));
+    return `<section class="section h-panel">
+      ${roomCardHead(it, st, true)}
+      <button type="button" class="btn h-addtask" data-haddtask>＋ ${esc(t('addTaskHere'))}</button>
+      ${tasks.length ? `<ul class="tasks">${tasks.map((x) => app.itemHTML(x, 'room')).join('')}</ul>`
+    : `<p class="day-empty">${esc(t('noTasksInRoom'))}</p>`}
+    </section>`;
+  }
+
+  function attentionHTML() {
+    const h = H();
+    const seen = new Set();
+    const rooms = [];
+    for (const it of h.items) {
+      if (it.kind !== 'room' || seen.has(it.cat)) continue;
+      seen.add(it.cat);
+      rooms.push({ it, st: roomStatus(it.cat) });
+    }
+    // Overdue first, then due today, then longest since last done (rooms with open tasks).
+    const stale = (r) => (r.st.open ? Math.min(999, r.st.days ?? 999) : 0);
+    rooms.sort((a, b) => (b.st.overdue - a.st.overdue) || (b.st.dueToday - a.st.dueToday)
+      || (stale(b) - stale(a)) || a.it.cat.localeCompare(b.it.cat));
+    const unplaced = app.allRooms().filter((n) => !seen.has(n));
+    const cards = rooms.map(({ it, st }) => `<button type="button" class="h-room" data-hselect="${esc(it.id)}" style="--c:${statusColor(st)}">
+        ${roomCardHead(it, st, false)}<i class="h-dot"></i>
+      </button>`).join('');
+    return `<section class="section h-panel">
+      <div class="section-head"><span>${esc(t('roomOverview'))}</span></div>
+      ${cards || `<p class="day-empty">${esc(t('noRoomsPlaced'))}</p>`}
+      ${unplaced.length ? `<p class="hint h-unplaced">${esc(t('unplaced', { n: unplaced.length }))}
+        <button type="button" class="text-btn" data-hedit>${esc(t('placeThem'))}</button></p>` : ''}
+    </section>`;
+  }
+
+  /* ---------- view interaction ---------- */
+
+  const scene = () => document.querySelector('#list .scene');
+  function applyView() {
+    const s = scene();
+    if (!s) return;
+    s.style.setProperty('--rot', `${rot}deg`);
+    s.style.setProperty('--tilt', `${tilt}deg`);
+    s.style.setProperty('--zoom', zoom);
+  }
+
+  function select(id) {
+    selected = selected === id ? null : id;
+    app.render();
+    const panel = document.querySelector('#list .h-panel');
+    if (panel && selected) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  /** Re-render and put keyboard focus back on a matching control (the old one was replaced). */
+  function renderFocus(sel) {
+    app.render();
+    const el = sel && document.querySelector(`#list ${sel}`);
+    if (el) el.focus({ preventScroll: true });
+  }
+
+  /** Handles clicks on Home-tab controls; returns true if it did. */
+  function onClick(e) {
+    const el = e.target.closest('[data-hlayout],[data-hfloor],[data-hmode],[data-hedit],[data-hview],[data-hselect],[data-hclose],[data-haddtask]');
+    if (!el) return false;
+    const d = el.dataset;
+    if (d.hlayout) {
+      if (d.hlayout === 'empty') { createEmpty(); openEditorDialog(); } else { autoCreate(d.hlayout); renderFocus('[data-hmode]'); app.toast(t('houseCreated'), null, 5000); }
+    } else if (d.hfloor) {
+      floorSel = d.hfloor; selected = null; renderFocus(`[data-hfloor="${CSS.escape(d.hfloor)}"]`);
+    } else if (d.hmode) {
+      app.db().settings.houseMode = d.hmode; app.save(); renderFocus(`[data-hmode="${d.hmode}"]`);
+    } else if (el.hasAttribute('data-hedit')) openEditorDialog();
+    else if (d.hview) {
+      if (d.hview === 'left') rot -= 45;
+      if (d.hview === 'right') rot += 45;
+      if (d.hview === 'in') zoom = Math.min(2.2, zoom * 1.2);
+      if (d.hview === 'out') zoom = Math.max(0.45, zoom / 1.2);
+      if (d.hview === 'reset') { rot = -38; tilt = 58; zoom = 1; }
+      applyView();
+    } else if (d.hselect) {
+      select(d.hselect);
+      const close = document.querySelector('#list [data-hclose]');
+      if (close) close.focus({ preventScroll: true });
+    } else if (el.hasAttribute('data-hclose')) {
+      const id = selected;
+      selected = null;
+      renderFocus(`[data-hselect="${CSS.escape(id || '')}"]`);
+    } else if (el.hasAttribute('data-haddtask')) app.openEditor();
+    return true;
+  }
+
+  // Drag the stage to rotate (sideways) and tilt (up/down); a tap selects a room.
+  let spin = null;
+  const list = document.getElementById('list');
+  list.addEventListener('pointerdown', (e) => {
+    const stage = e.target.closest('[data-hstage]');
+    if (!stage || e.target.closest('button') || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    spin = { id: e.pointerId, x: e.clientX, y: e.clientY, rot, tilt, moved: false };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!spin || e.pointerId !== spin.id) return;
+    const dx = e.clientX - spin.x;
+    const dy = e.clientY - spin.y;
+    if (!spin.moved && Math.hypot(dx, dy) < 6) return;
+    if (!spin.moved) { const s = scene(); if (s) s.classList.add('dragging'); } // follow the finger without easing
+    spin.moved = true;
+    rot = spin.rot + dx * 0.45;
+    tilt = Math.max(20, Math.min(80, spin.tilt - dy * 0.3));
+    applyView();
+  });
+  const endSpin = (e) => {
+    if (!spin || e.pointerId !== spin.id) return;
+    const s = spin;
+    spin = null;
+    const sc = scene();
+    if (sc) sc.classList.remove('dragging');
+    if (s.moved || e.type !== 'pointerup') return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const room = hit && hit.closest('[data-hroom]');
+    if (room) {
+      const it = H().items.find((i) => i.id === room.dataset.hroom);
+      if (it && it.kind === 'room') select(it.id);
+    }
+  };
+  window.addEventListener('pointerup', endSpin);
+  window.addEventListener('pointercancel', endSpin);
+  list.addEventListener('wheel', (e) => {
+    if (!e.target.closest('[data-hstage]')) return;
+    e.preventDefault();
+    zoom = Math.max(0.45, Math.min(2.2, zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    applyView();
+  }, { passive: false });
+
+  /* ---------- automatic setup ---------- */
+
+  /**
+   * Make sure a placed room exists in Rooms & categories even if no task uses it (any more) —
+   * otherwise it couldn't be renamed or deleted there once its tasks are cleared.
+   */
+  function ensureRoom(name) {
+    const db = app.db();
+    if (name && !db.rooms[name]) db.rooms[name] = {};
+  }
+
+  function createEmpty() {
+    const db = app.db();
+    db.house = emptyHouse();
+    db.house.floors.push({ id: uid(), name: t('f_ground') });
+    app.save();
+  }
+
+  /** Build floors for a layout and place the user's rooms on them automatically. */
+  function autoCreate(key) {
+    const db = app.db();
+    const kinds = LAYOUTS[key] || LAYOUTS.one;
+    const house = emptyHouse();
+    const floors = kinds.map((k) => ({ id: uid(), name: t('f_' + k), kind: k }));
+    house.floors = floors.map(({ id, name }) => ({ id, name }));
+    const floorFor = (type) => {
+      const k = (PREFERRED[type] || ['ground']).find((p) => kinds.includes(p)) || (kinds.includes('ground') ? 'ground' : kinds[0]);
+      return floors.find((f) => f.kind === k);
+    };
+
+    // The user's rooms that are actual rooms (Garden, Finances, Pets … stay off the plan).
+    const rooms = app.allRooms().map((name) => ({ name, type: kindOf(name) })).filter((r) => r.type);
+    // Floors that would stay empty get typical rooms.
+    for (const f of floors) {
+      if (rooms.some((r) => floorFor(r.type) === f)) continue;
+      for (const type of DEFAULTS[f.kind] || []) {
+        const name = t('dr_' + type);
+        if (!rooms.some((r) => r.name === name)) rooms.push({ name, type, floor: f });
+        if (!db.rooms[name]) db.rooms[name] = {};
+      }
+    }
+
+    // Size the house to what goes in it: roughly square, 6–12 cells wide (depth grows while packing).
+    const area = new Map(floors.map((f) => [f.id, floors.length > 1 ? 6 : 0]));
+    for (const r of rooms) {
+      const f = r.floor || floorFor(r.type);
+      area.set(f.id, area.get(f.id) + SIZES[r.type][0] * SIZES[r.type][1]);
+    }
+    house.w = Math.max(6, Math.min(12, Math.ceil(Math.sqrt(Math.max(12, ...area.values()) * 1.3))));
+    house.h = MIN_SIZE;
+
+    // One staircase in the same spot on every floor but the top one (whose landing stays free).
+    if (floors.length > 1) {
+      floors.forEach((f, i) => {
+        if (i < floors.length - 1) house.items.push({ id: uid(), floor: f.id, kind: 'stairs', cat: '', x: house.w - 2, y: 0, w: 2, h: 3 });
+      });
+    }
+    const landing = floors.length > 1 ? floors[floors.length - 1] : null;
+    if (landing) house.items.push({ id: 'landing', floor: landing.id, kind: 'stairs', cat: '', x: house.w - 2, y: 0, w: 2, h: 3 });
+
+    // Biggest rooms first; grow the house if a floor runs out of space.
+    rooms.sort((a, b) => (SIZES[b.type][0] * SIZES[b.type][1]) - (SIZES[a.type][0] * SIZES[a.type][1]));
+    for (const r of rooms) {
+      const f = r.floor || floorFor(r.type);
+      let [w, h] = SIZES[r.type];
+      let spot = findSpot(house, f.id, w, h) || findSpot(house, f.id, h, w);
+      if (spot && !findSpot(house, f.id, w, h)) [w, h] = [h, w];
+      while (!spot && house.h < MAX_H) {
+        house.h++;
+        spot = findSpot(house, f.id, w, h);
+      }
+      if (!spot) continue;
+      house.items.push({ id: uid(), floor: f.id, kind: 'room', cat: r.name, x: spot.x, y: spot.y, w, h });
+      ensureRoom(r.name);
+    }
+    house.items = house.items.filter((i) => i.id !== 'landing'); // only reserved the space
+    db.house = house;
+    floorSel = 'all';
+    selected = null;
+    app.save();
+  }
+
+  /* ---------- floor plan editor ---------- */
+
+  const dlg = document.getElementById('houseDialog');
+  const body = dlg.querySelector('.sheet-body');
+  let editFloor = null;
+  let editSel = null;
+  let picking = false;
+  let editMsg = '';   // a message shown inside the editor (toasts would be hidden behind the dialog)
+
+  function openEditorDialog() {
+    const h = H();
+    if (!h.floors.length) createEmpty();
+    editFloor = (floorSel !== 'all' && floorSel) || H().floors[Math.min(1, H().floors.length - 1)].id;
+    if (H().floors.length > 1 && floorSel === 'all') {
+      // Start on the ground floor when there's a basement.
+      const ground = H().floors.find((f) => f.name === t('f_ground'));
+      if (ground) editFloor = ground.id;
+    }
+    editSel = null;
+    picking = false;
+    dlg.showModal();
+    renderEditor();
+    body.scrollTop = 0;
+  }
+
+  const cellPx = () => {
+    const h = H();
+    const avail = Math.min(560, (body.clientWidth || 340) - 34);
+    return Math.max(12, Math.floor(Math.min(avail / h.w, 460 / h.h))); // shrink rather than overflow
+  };
+
+  function overlaps(it) {
+    return H().items.some((b) => b !== it && b.floor === it.floor
+      && it.x < b.x + b.w && b.x < it.x + it.w && it.y < b.y + b.h && b.y < it.y + it.h);
+  }
+
+  function planItemHTML(it, cell, ghost) {
+    const label = it.kind === 'stairs' ? `🪜 ${t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim();
+    const color = it.kind === 'stairs' ? COL.wood : app.roomMeta(it.cat).color;
+    const cls = ['pitem', it.kind, ghost ? 'ghost' : '', it.id === editSel ? 'sel' : '', !ghost && overlaps(it) ? 'overlap' : ''].filter(Boolean).join(' ');
+    // Real items are focusable: Enter/Space selects, arrow keys move, Shift+arrows resize.
+    const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(label)}"`;
+    return `<div class="${cls}"${a11y} style="left:${it.x * cell}px;top:${it.y * cell}px;width:${it.w * cell}px;height:${it.h * cell}px;--c:${color}">
+      <span>${esc(label)}</span>${it.id === editSel && !ghost ? `<i class="phandle" data-phandle aria-hidden="true"></i>` : ''}
+    </div>`;
+  }
+
+  function renderEditor() {
+    const h = H();
+    if (!h.floors.some((f) => f.id === editFloor)) editFloor = h.floors[0] && h.floors[0].id;
+    const fi = h.floors.findIndex((f) => f.id === editFloor);
+    const floor = h.floors[fi];
+    if (!floor) { dlg.close(); return; }
+    const cell = cellPx();
+    const below = fi > 0 ? h.items.filter((i) => i.floor === h.floors[fi - 1].id) : [];
+    const mine = h.items.filter((i) => i.floor === editFloor);
+    const sel = mine.find((i) => i.id === editSel);
+    if (!sel) editSel = null;
+    const placed = placedCats();
+    const unplaced = app.allRooms().filter((n) => !placed.has(n));
+
+    body.innerHTML = `
+      <div class="chips h-floors">
+        ${h.floors.map((f) => `<button type="button" class="chip-btn${f.id === editFloor ? ' active' : ''}" data-efloor="${esc(f.id)}">${esc(f.name)}</button>`).join('')}
+        <button type="button" class="chip-btn" data-eaddfloor>＋ ${esc(t('addFloor'))}</button>
+      </div>
+      <div class="h-row">
+        <label class="field grow"><span>${esc(t('floorName'))}</span><input id="eFloorName" value="${esc(floor.name)}" maxlength="30" autocomplete="off"></label>
+        <button type="button" class="icon-btn h-del" data-edelfloor aria-label="${esc(t('deleteFloor'))}" title="${esc(t('deleteFloor'))}">🗑️</button>
+      </div>
+      <div class="h-size">
+        <span>${esc(t('width'))}</span><button type="button" data-esize="w,-1" aria-label="${esc(t('width'))} −">−</button><b>${h.w}</b><button type="button" data-esize="w,1" aria-label="${esc(t('width'))} +">+</button>
+        <span>${esc(t('depth'))}</span><button type="button" data-esize="h,-1" aria-label="${esc(t('depth'))} −">−</button><b>${h.h}</b><button type="button" data-esize="h,1" aria-label="${esc(t('depth'))} +">+</button>
+      </div>
+      <div class="plan" style="width:${h.w * cell}px;height:${h.h * cell}px;--cell:${cell}px">
+        ${below.map((i) => planItemHTML(i, cell, true)).join('')}
+        ${mine.map((i) => planItemHTML(i, cell, false)).join('')}
+      </div>
+      <p class="hint">${esc(t('planHint'))}</p>
+      ${editMsg ? `<p class="h-msg" role="alert">${esc(editMsg)}</p>` : ''}
+      <div class="btn-row">
+        <button type="button" class="btn" data-eaddroom aria-expanded="${picking}">＋ ${esc(t('addRoomHere'))}</button>
+        <button type="button" class="btn" data-eaddstairs>🪜 ${esc(t('addStairs'))}</button>
+      </div>
+      ${picking ? `<div class="h-picker">
+        <div class="chips picks">${unplaced.map((n) => { const m = app.roomMeta(n); return `<button type="button" class="chip-btn room-pick" data-epick="${esc(n)}" style="--c:${m.color}">${m.icon ? `${esc(m.icon)} ` : '<i class="dot"></i>'}${esc(n)}</button>`; }).join('')}</div>
+        <div class="field"><div class="cl-add">
+          <input id="eNewRoom" maxlength="40" placeholder="${esc(t('newRoomName'))}" aria-label="${esc(t('newRoomName'))}" autocomplete="off" enterkeyhint="done">
+          <button type="button" class="cl-add-btn" data-epicknew aria-label="${esc(t('addRoomHere'))}">+</button>
+        </div></div>
+      </div>` : ''}
+      ${sel ? `<div class="h-selpanel">
+        ${sel.kind === 'room' ? `<label class="field"><span>${esc(t('whichRoom'))}</span>
+          <select id="eRoomCat">${(app.allRooms().includes(sel.cat) ? app.allRooms() : [sel.cat, ...app.allRooms()])
+    .map((n) => `<option${n === sel.cat ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
+        <button type="button" class="danger-btn" data-eremove>${esc(t('removeFromHouse'))}</button>
+      </div>` : ''}
+      <button type="button" class="text-btn h-startover" data-estartover>${esc(t('startOver'))}</button>`;
+  }
+
+  /** Place a new item on the current floor in the first free spot. */
+  function place(kind, cat) {
+    const h = H();
+    let [w, hh] = kind === 'stairs' ? [2, 3] : (SIZES[kindOf(cat)] || [3, 2]);
+    let spot = findSpot(h, editFloor, w, hh) || findSpot(h, editFloor, hh, w);
+    if (spot && !findSpot(h, editFloor, w, hh)) [w, hh] = [hh, w];
+    if (!spot) { w = 1; hh = 1; spot = findSpot(h, editFloor, 1, 1); }
+    if (!spot) { editMsg = t('noFreeSpace'); renderEditor(); return false; }
+    const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh };
+    h.items.push(it);
+    if (kind === 'room') ensureRoom(cat);
+    editSel = it.id;
+    picking = false;
+    app.save();
+    renderEditor();
+    return true;
+  }
+
+  function addNewRoomFromInput() {
+    const input = body.querySelector('#eNewRoom');
+    const name = (input && input.value.trim().slice(0, 40)) || '';
+    if (name) place('room', name); // the room is only created if it could be placed
+  }
+
+  body.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-efloor],[data-eaddfloor],[data-edelfloor],[data-esize],[data-eaddroom],[data-eaddstairs],[data-epick],[data-epicknew],[data-eremove],[data-estartover]');
+    if (!el) return;
+    const h = H();
+    const d = el.dataset;
+    editMsg = '';
+    if (d.efloor) { editFloor = d.efloor; editSel = null; picking = false; } else if (el.hasAttribute('data-eaddfloor')) {
+      const f = { id: uid(), name: t('f_new', { n: h.floors.length + 1 }) };
+      h.floors.push(f);
+      editFloor = f.id;
+      editSel = null;
+    } else if (el.hasAttribute('data-edelfloor')) {
+      const n = h.items.filter((i) => i.floor === editFloor && i.kind === 'room').length;
+      if (!confirm(t('confirmDeleteFloor', { f: floorName(editFloor), n }))) return;
+      h.items = h.items.filter((i) => i.floor !== editFloor);
+      h.floors = h.floors.filter((f) => f.id !== editFloor);
+      editSel = null;
+      if (!h.floors.length) { app.save(); dlg.close(); return; }
+    } else if (d.esize) {
+      const [dim, step] = d.esize.split(',');
+      const max = dim === 'w' ? MAX_W : MAX_H;
+      h[dim] = Math.max(MIN_SIZE, Math.min(max, h[dim] + Number(step)));
+      // Keep everything inside the (possibly smaller) floor.
+      for (const it of h.items) {
+        if (dim === 'w') { it.w = Math.min(it.w, h.w); it.x = Math.min(it.x, h.w - it.w); } else { it.h = Math.min(it.h, h.h); it.y = Math.min(it.y, h.h - it.h); }
+      }
+    } else if (el.hasAttribute('data-eaddroom')) { picking = !picking; } else if (el.hasAttribute('data-eaddstairs')) { place('stairs'); return; } else if (d.epick) { place('room', d.epick); return; } else if (el.hasAttribute('data-epicknew')) { addNewRoomFromInput(); return; } else if (el.hasAttribute('data-eremove')) {
+      h.items = h.items.filter((i) => i.id !== editSel);
+      editSel = null;
+    } else if (el.hasAttribute('data-estartover')) {
+      if (!confirm(t('confirmStartOver'))) return;
+      app.db().house = emptyHouse();
+      app.save();
+      dlg.close();
+      return;
+    }
+    app.save();
+    renderEditor();
+  });
+
+  // Floor names are saved while typing, without rebuilding the editor around the focused field
+  // (a rebuild would lose the text or swallow the next tap).
+  body.addEventListener('input', (e) => {
+    if (e.target.id !== 'eFloorName') return;
+    const f = H().floors.find((x) => x.id === editFloor);
+    const v = e.target.value.trim().slice(0, 30);
+    if (!f || !v) return;
+    f.name = v;
+    app.save();
+    const chip = body.querySelector(`[data-efloor="${CSS.escape(editFloor)}"]`);
+    if (chip) chip.textContent = v;
+  });
+  body.addEventListener('change', (e) => {
+    if (e.target.id !== 'eRoomCat') return;
+    const it = H().items.find((i) => i.id === editSel);
+    if (it) { it.cat = e.target.value; ensureRoom(it.cat); }
+    app.save();
+    renderEditor();
+  });
+  body.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'eNewRoom') { e.preventDefault(); addNewRoomFromInput(); return; }
+    if (e.key === 'Enter' && e.target.id === 'eFloorName') { e.preventDefault(); e.target.blur(); return; }
+    // Keyboard editing of plan items.
+    const el = e.target.closest && e.target.closest('[data-pitem]');
+    if (!el) return;
+    const it = H().items.find((i) => i.id === el.dataset.pitem);
+    if (!it) return;
+    const h = H();
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (e.key === 'Enter' || e.key === ' ') {
+      editSel = editSel === it.id ? null : it.id;
+    } else if (step) {
+      editSel = it.id;
+      if (e.shiftKey) {
+        it.w = Math.max(1, Math.min(h.w - it.x, it.w + step[0]));
+        it.h = Math.max(1, Math.min(h.h - it.y, it.h + step[1]));
+      } else {
+        it.x = Math.max(0, Math.min(h.w - it.w, it.x + step[0]));
+        it.y = Math.max(0, Math.min(h.h - it.h, it.y + step[1]));
+      }
+    } else return;
+    e.preventDefault();
+    app.save();
+    renderEditor();
+    const again = body.querySelector(`[data-pitem="${CSS.escape(it.id)}"]`);
+    if (again) again.focus();
+  });
+
+  // Drag rooms on the plan to move them; drag the corner handle to resize. Snaps to the grid.
+  let pdrag = null;
+  body.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('[data-pitem]');
+    if (!el || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const it = H().items.find((i) => i.id === el.dataset.pitem);
+    if (!it) return;
+    e.preventDefault();
+    pdrag = {
+      it, el, id: e.pointerId, x0: e.clientX, y0: e.clientY, orig: { x: it.x, y: it.y, w: it.w, h: it.h },
+      resize: !!e.target.closest('[data-phandle]'), cell: cellPx(), moved: false,
+    };
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  body.addEventListener('pointermove', (e) => {
+    if (!pdrag || e.pointerId !== pdrag.id) return;
+    const { it, el, orig, cell } = pdrag;
+    const h = H();
+    const dx = Math.round((e.clientX - pdrag.x0) / cell);
+    const dy = Math.round((e.clientY - pdrag.y0) / cell);
+    if (dx || dy) pdrag.moved = true;
+    if (pdrag.resize) {
+      it.w = Math.max(1, Math.min(h.w - it.x, orig.w + dx));
+      it.h = Math.max(1, Math.min(h.h - it.y, orig.h + dy));
+    } else {
+      it.x = Math.max(0, Math.min(h.w - it.w, orig.x + dx));
+      it.y = Math.max(0, Math.min(h.h - it.h, orig.y + dy));
+    }
+    el.style.left = `${it.x * cell}px`;
+    el.style.top = `${it.y * cell}px`;
+    el.style.width = `${it.w * cell}px`;
+    el.style.height = `${it.h * cell}px`;
+  });
+  const endPlanDrag = (e) => {
+    if (!pdrag || e.pointerId !== pdrag.id) return;
+    const d = pdrag;
+    pdrag = null;
+    if (!d.moved) editSel = editSel === d.it.id && !d.resize ? null : d.it.id;
+    else editSel = d.it.id;
+    app.save();
+    renderEditor();
+  };
+  body.addEventListener('pointerup', endPlanDrag);
+  body.addEventListener('pointercancel', endPlanDrag);
+
+  dlg.addEventListener('close', () => { pdrag = null; app.render(); });
+
+  /* ---------- hooks for the rest of the app ---------- */
+
+  return {
+    viewHTML,
+    subtitle,
+    onClick,
+    /** Room of the selected house room — default category for a new task. */
+    selectedCat: () => { const it = selected && H().items.find((i) => i.id === selected); return it && it.kind === 'room' ? it.cat : ''; },
+    renameCat(from, to) { for (const it of H().items) if (it.cat === from) it.cat = to; },
+    removeCat(name) { H().items = H().items.filter((it) => it.cat !== name); },
+    isDragging: () => !!(spin && spin.moved) || !!pdrag,
+  };
+}

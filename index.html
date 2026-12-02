@@ -58,6 +58,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h2v2H3zm4 0h14v2H7zM3 11h2v2H3zm4 0h14v2H7zm-4 6h2v2H3zm4 0h14v2H7z"/></svg>
       <span data-i18n="all">All</span>
     </button>
+    <button data-view="house">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 11h3v9h6v-6h2v6h6v-9h3L12 3Zm5 15h-2v-6H9v6H7v-8.2l5-4 5 4V18Z"/></svg>
+      <span data-i18n="house">Home</span>
+    </button>
   </nav>
 
   <!-- Task editor -->
@@ -281,6 +285,16 @@
         </div>
       </div>
     </div>
+  </dialog>
+
+  <!-- Home: floor plan editor -->
+  <dialog id="houseDialog" class="sheet tall">
+    <div class="sheet-head">
+      <span></span>
+      <h2 data-i18n="editHome">Edit home</h2>
+      <button type="button" class="text-btn strong" data-close data-i18n="done">Done</button>
+    </div>
+    <div class="sheet-body"></div>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden>

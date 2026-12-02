@@ -24,6 +24,9 @@ It is an installable web app (PWA): open it in Chrome on your phone and choose *
 - **Checklists** inside tasks (e.g. "Clean bathroom": sink, toilet, mirror) — tick items right in the list; the task completes itself when everything is ticked (can be turned off), and repeating tasks start with a fresh checklist each time.
 - **Rooms** (categories) with a colour and an icon — guessed from the name (Kitchen/Küche 🍳, Bathroom/Bad 🛁 …) or
   picked in *Settings → Rooms & categories*, where rooms can also be renamed, merged and deleted.
+- **Home tab**: a rough 3D model of your home — floors stacked with stairs, rooms coloured by status (overdue / due
+  today / on track) or by how long ago they were last done. Tap a room to see and tick its tasks. Setup takes a few
+  taps (pick the number of floors; your rooms are placed automatically), then adjust it on a simple grid per floor.
 - **Your own order**: drag the ⠿ handle (or use the arrow keys on it) in Today and All; time of day still comes first.
 - Priorities, notes, history per task, undo for every action.
 - Light / dark mode, works offline, data stays on your device (export / import a backup in Settings).

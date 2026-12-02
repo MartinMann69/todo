@@ -465,3 +465,140 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   animation: up .2s ease-out;
 }
 .toast button { border: 0; background: none; color: #8fb3ff; font-weight: 700; padding: 6px 8px; }
+
+/* ================= Home tab ================= */
+
+/* first-time setup */
+.h-setup { text-align: center; padding: 28px 12px; }
+.h-setup .big { font-size: 3.2rem; }
+.h-setup h2 { margin: 6px 0; font-size: 1.25rem; }
+.h-setup p { color: var(--muted); margin: 0 auto 16px; max-width: 420px; }
+.h-layouts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; max-width: 440px; margin: 0 auto 10px; }
+.h-layout { padding: 16px 10px; }
+
+.h-floors { padding-top: 2px; }
+.h-bar { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.h-bar .seg { flex: 1; margin: 0; }
+.h-edit { flex: none; width: 46px; height: 40px; padding: 0; font-size: 1.1rem; }
+.h-mode button { padding: 7px 4px; white-space: nowrap; font-size: .85rem; }
+
+/* 3D stage */
+.stage {
+  position: relative; overflow: hidden; margin: 6px 0 4px;
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background: radial-gradient(ellipse at 50% 35%, var(--surface) 0%, var(--surface-2) 100%);
+  perspective: 1600px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+}
+.stage:active { cursor: grabbing; }
+.scene {
+  position: absolute; left: 50%; top: 50%; transform-style: preserve-3d;
+  transform: translate(-50%, -50%) scale(var(--zoom)) rotateX(var(--tilt)) rotateZ(var(--rot)) translateZ(calc(-1 * var(--zc)));
+  transition: transform .25s ease-out;
+}
+.scene.dragging, .scene.dragging .lbl, .scene.dragging .flabel { transition: none; } /* follow the finger exactly */
+/* Floors and slabs are see-through, so they must not catch taps meant for rooms below them. */
+.hfloor { position: absolute; inset: 0; transform-style: preserve-3d; pointer-events: none; }
+.slab {
+  position: absolute; inset: -8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  pointer-events: none;
+}
+.flabel, .lbl {
+  position: absolute; transform-origin: 0 0; pointer-events: none; white-space: nowrap;
+  font-weight: 700; border-radius: 999px; box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+  transition: transform .25s ease-out; /* stay in sync with the scene's rotation animation */
+}
+.flabel { /* at the floor's front corner */
+  left: calc(100% + 8px); top: calc(100% + 8px); font-size: 11px; padding: 2px 8px;
+  background: var(--text); color: var(--bg);
+  transform: rotateZ(calc(-1 * var(--rot))) rotateX(calc(-1 * var(--tilt))) translate(-95%, 20%);
+}
+.r3d {
+  position: absolute; transform-style: preserve-3d; pointer-events: auto;
+  background: color-mix(in srgb, var(--c) 62%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, #000);
+}
+.r3d .wall { position: absolute; background: color-mix(in srgb, var(--rc) 40%, var(--surface)); opacity: .9; }
+.r3d .wn { left: 0; top: 0; width: 100%; height: var(--wh); transform-origin: top; transform: rotateX(90deg); }
+.r3d .ws { left: 0; top: 100%; width: 100%; height: var(--wh); transform-origin: top; transform: rotateX(90deg); }
+.r3d .ww { left: 0; top: 0; width: var(--wh); height: 100%; transform-origin: left; transform: rotateY(-90deg); }
+.r3d .we { left: 100%; top: 0; width: var(--wh); height: 100%; transform-origin: left; transform: rotateY(-90deg); }
+.r3d.sel { box-shadow: inset 0 0 0 3px var(--accent), 0 0 0 2px var(--accent); }
+.r3d.sel .wall { background: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+.lbl {
+  pointer-events: auto; /* tapping a room's label selects the room */
+  left: 50%; top: 50%; font-size: 11px; padding: 1px 7px;
+  background: var(--surface); color: var(--text);
+  transform: translateZ(calc(var(--wh) + 6px)) rotateZ(calc(-1 * var(--rot))) rotateX(calc(-1 * var(--tilt))) translate(-50%, -50%);
+}
+.lbl b { background: var(--warn); color: #fff; border-radius: 999px; padding: 0 5px; margin-left: 2px; }
+.lbl b.late { background: var(--danger); }
+.r3d.stairs { background: transparent; box-shadow: none; }
+.r3d .step {
+  position: absolute; left: 0; width: 100%;
+  background: #c8a27a; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .22);
+}
+.stage-btns { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
+.stage-btns button {
+  width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 1.05rem; padding: 0; box-shadow: var(--shadow);
+}
+
+.h-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: var(--muted); margin: 2px 4px 8px; }
+.h-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.h-legend i { width: 10px; height: 10px; border-radius: 3px; }
+
+/* room overview and room panel */
+.h-panel { display: flex; flex-direction: column; gap: 6px; }
+.h-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.h-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
+.h-card-main small { color: var(--muted); font-size: .8rem; }
+.h-panel > .h-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.h-room {
+  display: flex; align-items: center; width: 100%; padding: 0 12px 0 0;
+  background: var(--surface); border: 1px solid var(--border); border-left: 5px solid var(--c);
+  border-radius: var(--radius); text-align: left;
+}
+.h-room .h-card { flex: 1; min-width: 0; }
+.h-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); flex: none; }
+.h-addtask { align-self: flex-start; }
+.h-unplaced { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 4px 2px; }
+
+/* floor plan editor */
+dialog.sheet.tall { height: 92dvh; }
+.h-row { display: flex; align-items: flex-end; gap: 8px; }
+.h-del { font-size: 1.2rem; }
+.h-size { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); font-weight: 600; }
+.h-size button {
+  width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 1.1rem; padding: 0;
+}
+.h-size b { min-width: 22px; text-align: center; color: var(--text); }
+.h-size span:not(:first-child) { margin-left: 10px; }
+.plan {
+  position: relative; margin: 0 auto; flex: none; touch-action: none;
+  background-color: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: var(--cell) var(--cell);
+}
+.pitem {
+  position: absolute; display: flex; align-items: center; justify-content: center; text-align: center;
+  border: 2px solid var(--c); border-radius: 6px; padding: 2px; overflow: hidden;
+  background: color-mix(in srgb, var(--c) 24%, var(--surface));
+  font-size: .72rem; font-weight: 700; line-height: 1.15; cursor: move; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+}
+.pitem span { overflow-wrap: anywhere; pointer-events: none; }
+.pitem.stairs { background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--c) 45%, var(--surface)) 0 6px, var(--surface) 6px 9px); }
+.pitem.sel { box-shadow: 0 0 0 3px var(--accent); z-index: 2; }
+.pitem.overlap { border-style: dashed; border-color: var(--danger); }
+.pitem.ghost { opacity: .28; border-style: dotted; pointer-events: none; z-index: 0; }
+.phandle {
+  position: absolute; right: -2px; bottom: -2px; width: 22px; height: 22px;
+  background: var(--accent); border-radius: 8px 0 6px 0; cursor: nwse-resize;
+}
+.phandle::after { content: '⤡'; color: #fff; font-size: 13px; font-style: normal; position: absolute; inset: 0; display: grid; place-items: center; }
+.h-picker, .h-selpanel { display: flex; flex-direction: column; gap: 8px; }
+.h-msg { margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: .85rem; font-weight: 600; }
+.h-startover { align-self: center; color: var(--danger); margin-top: 8px; }
