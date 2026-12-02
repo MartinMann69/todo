@@ -92,6 +92,8 @@ export const STR = {
     addRoomHere: 'Room', addStairs: 'Stairs', newRoomName: 'New room…', whichRoom: 'Room',
     removeFromHouse: 'Remove from house', noFreeSpace: 'No free space on this floor — make it bigger first.',
     startOver: 'Start over', confirmStartOver: 'Delete the whole floor plan and start over? (Rooms and tasks stay.)',
+    renameRoom: 'Rename room', roomNameLabel: 'Name', renameHint: 'Renames the room everywhere — its tasks too.',
+    otherRoom: 'Or show a different room here', renamePrompt: 'New name for “{r}”:',
   },
 
   de: {
@@ -185,6 +187,8 @@ export const STR = {
     addRoomHere: 'Raum', addStairs: 'Treppe', newRoomName: 'Neuer Raum…', whichRoom: 'Raum',
     removeFromHouse: 'Aus dem Haus entfernen', noFreeSpace: 'Kein Platz frei auf dieser Etage – vergrößere sie zuerst.',
     startOver: 'Neu beginnen', confirmStartOver: 'Den ganzen Grundriss löschen und neu beginnen? (Räume und Aufgaben bleiben.)',
+    renameRoom: 'Raum umbenennen', roomNameLabel: 'Name', renameHint: 'Benennt den Raum überall um – auch bei seinen Aufgaben.',
+    otherRoom: 'Oder hier einen anderen Raum zeigen', renamePrompt: 'Neuer Name für „{r}“:',
   },
 };
 

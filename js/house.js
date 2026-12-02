@@ -291,7 +291,8 @@ export function createHouse(app) {
     return `<div class="h-card">
       <span class="room-icon" style="--c:${color}">${icon ? esc(icon) : ''}</span>
       <span class="h-card-main"><b>${esc(it.cat)}</b><small>${esc(floorName(it.floor))} · ${esc(statsText(st))}</small></span>
-      ${closeBtn ? `<button type="button" class="icon-btn" data-hclose aria-label="${esc(t('close'))}">✕</button>` : ''}
+      ${closeBtn ? `<button type="button" class="icon-btn" data-hrename aria-label="${esc(t('renameRoom'))}" title="${esc(t('renameRoom'))}">✏️</button>
+      <button type="button" class="icon-btn" data-hclose aria-label="${esc(t('close'))}">✕</button>` : ''}
     </div>`;
   }
 
@@ -359,7 +360,7 @@ export function createHouse(app) {
 
   /** Handles clicks on Home-tab controls; returns true if it did. */
   function onClick(e) {
-    const el = e.target.closest('[data-hlayout],[data-hfloor],[data-hmode],[data-hedit],[data-hview],[data-hselect],[data-hclose],[data-haddtask]');
+    const el = e.target.closest('[data-hlayout],[data-hfloor],[data-hmode],[data-hedit],[data-hview],[data-hselect],[data-hclose],[data-haddtask],[data-hrename]');
     if (!el) return false;
     const d = el.dataset;
     if (d.hlayout) {
@@ -385,6 +386,13 @@ export function createHouse(app) {
       selected = null;
       renderFocus(`[data-hselect="${CSS.escape(id || '')}"]`);
     } else if (el.hasAttribute('data-haddtask')) app.openEditor();
+    else if (el.hasAttribute('data-hrename')) {
+      const it = selected && H().items.find((i) => i.id === selected);
+      if (it && it.kind === 'room') {
+        const name = prompt(t('renamePrompt', { r: it.cat }), it.cat);
+        if (name !== null && app.renameRoom(it.cat, name)) renderFocus('[data-hrename]');
+      }
+    }
     return true;
   }
 
@@ -472,41 +480,46 @@ export function createHouse(app) {
       }
     }
 
-    // Size the house to what goes in it: roughly square, 6–12 cells wide (depth grows while packing).
-    const area = new Map(floors.map((f) => [f.id, floors.length > 1 ? 6 : 0]));
-    for (const r of rooms) {
-      const f = r.floor || floorFor(r.type);
-      area.set(f.id, area.get(f.id) + SIZES[r.type][0] * SIZES[r.type][1]);
-    }
-    house.w = Math.max(6, Math.min(12, Math.ceil(Math.sqrt(Math.max(12, ...area.values()) * 1.3))));
-    house.h = MIN_SIZE;
-
-    // One staircase in the middle of the house, in the same spot on every floor but the top one
-    // (whose landing stays free).
-    const stairX = house.w >= 10 ? Math.floor((house.w - 2) / 2) : house.w - 2; // middle only in wide houses
-    if (floors.length > 1) {
-      floors.forEach((f, i) => {
-        if (i < floors.length - 1) house.items.push({ id: uid(), floor: f.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
-      });
-    }
-    const landing = floors.length > 1 ? floors[floors.length - 1] : null;
-    if (landing) house.items.push({ id: 'landing', floor: landing.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
-
-    // Biggest rooms first; grow the house if a floor runs out of space.
+    // Pack the rooms for several house widths and keep the most compact, square-ish result —
+    // a single guessed width can force narrow strips and a needlessly deep house (e.g. 7 × 16).
     rooms.sort((a, b) => (SIZES[b.type][0] * SIZES[b.type][1]) - (SIZES[a.type][0] * SIZES[a.type][1]));
-    for (const r of rooms) {
-      const f = r.floor || floorFor(r.type);
-      let [w, h] = SIZES[r.type];
-      let spot = findSpot(house, f.id, w, h) || findSpot(house, f.id, h, w);
-      if (spot && !findSpot(house, f.id, w, h)) [w, h] = [h, w];
-      while (!spot && house.h < MAX_H) {
-        house.h++;
-        spot = findSpot(house, f.id, w, h);
+    const roomFloor = (r) => r.floor || floorFor(r.type);
+    const pack = (width) => {
+      const trial = { w: width, h: MIN_SIZE, floors: house.floors, items: [] };
+      // One staircase in the same spot on every floor but the top one (whose landing stays free);
+      // in the middle of wide houses, at the edge of narrow ones.
+      const stairX = width >= 10 ? Math.floor((width - 2) / 2) : width - 2;
+      if (floors.length > 1) {
+        floors.forEach((f, i) => {
+          trial.items.push({ id: i < floors.length - 1 ? uid() : 'landing', floor: f.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
+        });
       }
-      if (!spot) continue;
-      house.items.push({ id: uid(), floor: f.id, kind: 'room', cat: r.name, x: spot.x, y: spot.y, w, h });
-      ensureRoom(r.name);
+      let dropped = 0;
+      for (const r of rooms) {
+        const f = roomFloor(r);
+        let [w, h] = SIZES[r.type];
+        let spot = findSpot(trial, f.id, w, h);
+        if (!spot) { spot = findSpot(trial, f.id, h, w); if (spot) [w, h] = [h, w]; }
+        while (!spot && trial.h < MAX_H) {
+          trial.h++;
+          spot = findSpot(trial, f.id, w, h) || findSpot(trial, f.id, h, w);
+          if (spot && !findSpot(trial, f.id, w, h)) [w, h] = [h, w];
+        }
+        if (!spot) { dropped++; continue; }
+        trial.items.push({ id: uid(), floor: f.id, kind: 'room', cat: r.name, x: spot.x, y: spot.y, w, h });
+      }
+      // Fewer dropped rooms first, then the smaller and squarer house.
+      return { trial, score: dropped * 1e6 + trial.w * trial.h + 6 * Math.abs(trial.w - trial.h) };
+    };
+    let best = null;
+    for (let width = 6; width <= 12; width++) {
+      const r = pack(width);
+      if (!best || r.score < best.score) best = r;
     }
+    house.w = best.trial.w;
+    house.h = best.trial.h;
+    house.items = best.trial.items;
+    for (const it of house.items) if (it.kind === 'room') ensureRoom(it.cat);
     house.items = house.items.filter((i) => i.id !== 'landing'); // only reserved the space
     db.house = house;
     floorSel = 'all';
@@ -606,12 +619,46 @@ export function createHouse(app) {
         </div></div>
       </div>` : ''}
       ${sel ? `<div class="h-selpanel">
-        ${sel.kind === 'room' ? `<label class="field"><span>${esc(t('whichRoom'))}</span>
+        ${sel.kind === 'room' ? `<label class="field"><span>${esc(t('roomNameLabel'))}</span>
+          <input id="eRoomName" value="${esc(sel.cat)}" maxlength="40" autocomplete="off" enterkeyhint="done"></label>
+          <small class="hint">${esc(t('renameHint'))}</small>
+          <label class="field"><span>${esc(t('otherRoom'))}</span>
           <select id="eRoomCat">${(app.allRooms().includes(sel.cat) ? app.allRooms() : [sel.cat, ...app.allRooms()])
     .map((n) => `<option${n === sel.cat ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>` : ''}
         <button type="button" class="danger-btn" data-eremove>${esc(t('removeFromHouse'))}</button>
       </div>` : ''}
       <button type="button" class="text-btn h-startover" data-estartover>${esc(t('startOver'))}</button>`;
+  }
+
+  /** Would renaming the selected room to this name merge it into an existing room (and ask first)? */
+  function renameWouldMerge(value) {
+    const it = H().items.find((i) => i.id === editSel);
+    const to = String(value || '').trim().slice(0, 40);
+    return !!(it && it.kind === 'room' && to && to !== it.cat && app.allRooms().includes(to));
+  }
+
+  /** Rename the selected room everywhere from the editor's name field (patches the DOM, no rebuild). */
+  function commitRoomName(input) {
+    const it = H().items.find((i) => i.id === editSel);
+    if (!it || it.kind !== 'room') return;
+    const name = app.renameRoom(it.cat, input.value);
+    if (!name) { input.value = it.cat; return; } // empty, unchanged or merge cancelled
+    // renameRoom already updated the items (cat === name). Refresh every box of this room on the plan —
+    // label and colour (after a merge the existing room's colour wins).
+    const { icon, color } = app.roomMeta(name);
+    const label = `${icon || ''} ${name}`.trim();
+    body.querySelectorAll('[data-pitem]').forEach((el) => {
+      const item = H().items.find((i) => i.id === el.dataset.pitem);
+      if (!item || item.cat !== name) return;
+      el.querySelector('span').textContent = label;
+      el.setAttribute('aria-label', label);
+      el.style.setProperty('--c', color);
+    });
+    input.value = name;
+    const select = body.querySelector('#eRoomCat');
+    if (select) {
+      select.innerHTML = app.allRooms().map((n) => `<option${n === name ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    }
   }
 
   /** Place a new item on the current floor in the first free spot. */
@@ -691,6 +738,7 @@ export function createHouse(app) {
     if (chip) chip.textContent = v;
   });
   body.addEventListener('change', (e) => {
+    if (e.target.id === 'eRoomName') { commitRoomName(e.target); return; }
     if (e.target.id !== 'eRoomCat') return;
     const it = H().items.find((i) => i.id === editSel);
     if (it) { it.cat = e.target.value; ensureRoom(it.cat); }
@@ -699,6 +747,7 @@ export function createHouse(app) {
   });
   body.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.id === 'eNewRoom') { e.preventDefault(); addNewRoomFromInput(); return; }
+    if (e.key === 'Enter' && e.target.id === 'eRoomName') { e.preventDefault(); e.target.blur(); return; }
     if (e.key === 'Enter' && e.target.id === 'eFloorName') { e.preventDefault(); e.target.blur(); return; }
     // Keyboard editing of plan items.
     const el = e.target.closest && e.target.closest('[data-pitem]');
@@ -731,6 +780,14 @@ export function createHouse(app) {
   body.addEventListener('pointerdown', (e) => {
     const el = e.target.closest('[data-pitem]');
     if (!el || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const active = document.activeElement;
+    if (active && (active.id === 'eRoomName' || active.id === 'eFloorName')) {
+      // Save a pending name first. If that asks "merge into the existing room?", the dialog takes
+      // the rest of this press, so don't also start dragging the tapped room.
+      const asks = active.id === 'eRoomName' && renameWouldMerge(active.value);
+      active.blur();
+      if (asks) return;
+    }
     const it = H().items.find((i) => i.id === el.dataset.pitem);
     if (!it) return;
     e.preventDefault();
@@ -767,6 +824,8 @@ export function createHouse(app) {
     else editSel = d.it.id;
     app.save();
     renderEditor();
+    const panel = !d.moved && editSel && body.querySelector('.h-selpanel');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
   body.addEventListener('pointerup', endPlanDrag);
   body.addEventListener('pointercancel', endPlanDrag);

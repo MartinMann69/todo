@@ -2,7 +2,7 @@ import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 import { createHouse, normalizeHouse, emptyHouse } from './house.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
   lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',
@@ -1538,11 +1538,12 @@ function setRoomMeta(name, patch) {
   render();
 }
 
+/** Rename a room everywhere (tasks, looks, Home plan). Returns the new name, or null if nothing changed. */
 function renameRoom(from, to) {
-  to = to.trim().slice(0, 40);
-  if (!to || to === from) return;
+  to = String(to || '').trim().slice(0, 40);
+  if (!to || to === from) return null;
   const exists = allRooms().includes(to);
-  if (exists && !confirm(t('confirmMergeRoom', { r: to }))) { renderRooms(); return; }
+  if (exists && !confirm(t('confirmMergeRoom', { r: to }))) { renderRooms(); return null; }
   for (const x of db.tasks) if (x.category === from) x.category = to;
   house.renameCat(from, to);
   if (!exists) {
@@ -1557,6 +1558,7 @@ function renameRoom(from, to) {
   const li = roomRow(from);
   if (!exists && li) patchRoomRow(li, to); else renderRooms(); // a merge removes a row
   render();
+  return to;
 }
 
 function deleteRoom(name) {
@@ -1694,6 +1696,7 @@ const house = createHouse({
   byDue,
   toast,
   openEditor: () => openEditor(null),
+  renameRoom,
 });
 
 /* ================= startup ================= */
