@@ -51,6 +51,10 @@ export const STR = {
     checklist: 'Checklist', addItem: 'Add item', removeItem: 'Remove item', moveUp: 'Move up',
     clResetHint: 'Ticks are cleared each time the task repeats.',
     autoComplete: 'Complete a task automatically when all checklist items are ticked',
+    modeList: 'List', modeWeek: 'Week', weekNo: 'Week {n}',
+    prevWeek: 'Previous week', nextWeek: 'Next week', thisWeek: 'Go to this week', backToThisWeek: 'tap for this week',
+    nothingPlanned: 'Nothing planned', planned: 'Planned', approx: 'approx. date',
+    weekOpenThis: ['1 open task this week', '{n} open tasks this week'], weekOpen: ['1 task planned', '{n} tasks planned'],
   },
 
   de: {
@@ -103,6 +107,10 @@ export const STR = {
     checklist: 'Checkliste', addItem: 'Punkt hinzufügen', removeItem: 'Punkt entfernen', moveUp: 'Nach oben',
     clResetHint: 'Die Häkchen werden bei jeder Wiederholung zurückgesetzt.',
     autoComplete: 'Aufgabe automatisch abhaken, wenn alle Punkte der Checkliste erledigt sind',
+    modeList: 'Liste', modeWeek: 'Woche', weekNo: 'KW {n}',
+    prevWeek: 'Vorherige Woche', nextWeek: 'Nächste Woche', thisWeek: 'Zur aktuellen Woche', backToThisWeek: 'tippen für diese Woche',
+    nothingPlanned: 'Nichts geplant', planned: 'Geplant', approx: 'ungefähres Datum',
+    weekOpenThis: ['1 offene Aufgabe diese Woche', '{n} offene Aufgaben diese Woche'], weekOpen: ['1 Aufgabe geplant', '{n} Aufgaben geplant'],
   },
 };
 

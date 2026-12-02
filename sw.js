@@ -1,7 +1,7 @@
 // Service worker: makes the app work offline.
 // Strategy: network first (so updates show up right away), cached copy when offline
 // or when the network is too slow.
-const CACHE = 'todo-v2';
+const CACHE = 'todo-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -33,7 +33,12 @@ self.addEventListener('fetch', (e) => {
 
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const network = fetch(req).then((res) => {
+    // 'no-cache' revalidates with the server so an update never mixes new and stale files
+    // from the browser's HTTP cache. (Navigation requests can't take init options, so refetch by URL.)
+    const fresh = req.mode === 'navigate'
+      ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+      : fetch(req, { cache: 'no-cache' });
+    const network = fresh.then((res) => {
       if (res.ok) cache.put(req, res.clone());
       return res;
     });

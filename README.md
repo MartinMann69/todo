@@ -17,6 +17,8 @@ It is an installable web app (PWA): open it in Chrome on your phone and choose *
   When you finally complete it, the next due date jumps to the next future occurrence.
 - **Skip** an occurrence, **move to tomorrow**, or change the next due date by hand.
 - Tabs: Today · Overdue · Upcoming · All (with search and category filter).
+- **Week view** (in *Upcoming*, switchable to a plain list): Monday–Sunday with every day a repeating task is planned on
+  (future dates shown faded), overdue tasks on today, and what you finished on past days. Browse weeks with ‹ ›.
 - **Checklists** inside tasks (e.g. "Clean bathroom": sink, toilet, mirror) — tick items right in the list; the task completes itself when everything is ticked (can be turned off), and repeating tasks start with a fresh checklist each time.
 - Categories, priorities, notes, history per task, undo for every action.
 - Light / dark mode, works offline, data stays on your device (export / import a backup in Settings).

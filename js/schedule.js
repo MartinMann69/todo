@@ -133,7 +133,8 @@ export function dueAfter(task, today, action) {
   const r = task.repeat;
   const from = maxKey(task.due || today, today);
   if (r.fromDone) {
-    return addUnit(action === 'skip' ? from : today, r.unit, Math.max(1, r.every | 0));
+    const next = addUnit(action === 'skip' ? from : today, r.unit, Math.max(1, r.every | 0));
+    return r.endType === 'date' && r.endDate && next > r.endDate ? null : next; // null = the task has ended
   }
   return nextOccurrence(task, from);
 }

@@ -163,6 +163,49 @@ ul.tasks { list-style: none; margin: 0; padding: 0; display: flex; flex-directio
 .task .body { cursor: pointer; }
 .t-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
+/* List | Week switch */
+.seg {
+  display: flex; gap: 2px; padding: 3px; margin: 4px 0 8px;
+  background: var(--surface-2); border-radius: 12px;
+}
+.seg button {
+  flex: 1; border: 0; background: none; border-radius: 9px; padding: 7px;
+  font-weight: 600; font-size: .9rem; color: var(--muted);
+}
+.seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+
+/* week view */
+.weeknav { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.weeknav .icon-btn { font-size: 1.6rem; line-height: 1; color: var(--text); }
+.wk-label {
+  flex: 1; border: 0; background: none; padding: 4px; border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; font-weight: 700;
+}
+.wk-label small { font-weight: 500; color: var(--muted); font-size: .78rem; }
+.weekstrip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 6px 0 4px; }
+.wd {
+  border: 1px solid var(--border); background: var(--surface); border-radius: 12px;
+  padding: 6px 0 4px; display: flex; flex-direction: column; align-items: center; gap: 1px;
+  font-size: .72rem; color: var(--muted);
+}
+.wd b { font-size: 1.05rem; color: var(--text); }
+.wd i { font-style: normal; font-weight: 700; font-size: .7rem; color: var(--accent); min-height: 1em; }
+.wd i.late { color: var(--danger); }
+.wd.past { opacity: .55; }
+.wd.today { background: var(--accent); border-color: var(--accent); color: #fff; opacity: 1; }
+.wd.today b, .wd.today i, .wd.today i.late { color: #fff; }
+.section.day { scroll-margin-top: 96px; }
+.section.day.is-today .section-head { color: var(--accent); }
+.section.day.is-past .section-head { opacity: .7; }
+.day-tag {
+  background: var(--accent); color: #fff; border-radius: 999px; padding: 0 8px;
+  font-size: .7rem; letter-spacing: 0;
+}
+.day-empty { margin: 0 6px 4px; font-size: .85rem; color: var(--muted); opacity: .7; }
+.task.projected { opacity: .62; border-style: dashed; box-shadow: none; }
+.task.projected .check::before { border-style: dashed; }
+.task .check:disabled { cursor: default; }
+
 /* checklist inside the list */
 .cl-toggle {
   border: 0; background: var(--surface-2); color: var(--muted);

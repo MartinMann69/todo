@@ -1,9 +1,11 @@
 import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const KEY = 'todo.v1';
-const DEFAULT_SETTINGS = { lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, collapsed: ['finished'] };
+const DEFAULT_SETTINGS = {
+  lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week', collapsed: ['finished'],
+};
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -200,7 +202,9 @@ function removeTask(x) {
 }
 
 function animateOut(id, done) {
-  const li = $(`.task[data-id="${CSS.escape(id)}"]`);
+  // The week view can list a task several times; animate its real open row
+  // (never a projected, past or "done today" row).
+  const li = $(`.task[data-id="${CSS.escape(id)}"]:not([data-ctx="proj"]):not([data-ctx="hist"]):not([data-ctx="done"])`);
   if (!li) { done(); return; }
   li.classList.add('leaving');
   setTimeout(done, 220);
@@ -225,18 +229,28 @@ function classify() {
   };
 }
 
+/**
+ * ctx: where the item is shown — 'today' | 'overdue' | 'upcoming' | 'anytime' | 'all'
+ *   | 'done' (completed today, can be undone) | 'hist' (completed on a past day, read-only)
+ *   | 'proj' (a future date a repeating task is expected on, read-only)
+ */
 function itemHTML(x, ctx) {
   const cls = ['task', 'prio-' + x.priority];
-  const isOver = x.due && x.due < today && !x.done;
+  const ghost = ctx === 'proj' || ctx === 'hist'; // display-only rows in the week view
+  const isOver = !ghost && x.due && x.due < today && !x.done;
   if (isOver) cls.push('overdue');
-  const checked = ctx === 'done' || x.done;
+  if (ctx === 'proj') cls.push('projected');
+  const checked = ctx === 'done' || ctx === 'hist' || (x.done && ctx !== 'proj');
   if (checked) cls.push('is-done');
 
   const meta = [];
   if (x.category) meta.push(`<span class="cat">${esc(x.category)}</span>`);
 
-  if (ctx === 'done') {
-    if (x.repeat && !x.done && x.due) meta.push(`<span>${esc(t('dueRel', { d: rel(x.due) }))}</span>`);
+  if (ctx === 'proj') {
+    // "count from completion" dates move if the task is done late, so they are only approximate
+    if (x.repeat && x.repeat.fromDone) meta.push(`<span>${esc(t('approx'))}</span>`);
+  } else if (ctx === 'done' || ctx === 'hist') {
+    if (ctx === 'done' && x.repeat && !x.done && x.due) meta.push(`<span>${esc(t('dueRel', { d: rel(x.due) }))}</span>`);
   } else if (x.done) {
     meta.push(`<span>${esc(t('doneOn', { d: fmt.date(x.doneDate || today) }))}</span>`);
   } else if (isOver) {
@@ -251,13 +265,14 @@ function itemHTML(x, ctx) {
   }
 
   if (x.repeat) meta.push(`<span>↻ ${esc(describe(x))}</span>`);
-  if (x.repeat && x.lastDone && ctx !== 'done') meta.push(`<span>${esc(t('lastDone', { d: rel(x.lastDone) }))}</span>`);
+  if (x.repeat && x.lastDone && ctx !== 'done' && !ghost) meta.push(`<span>${esc(t('lastDone', { d: rel(x.lastDone) }))}</span>`);
 
   // Checklist: progress chip that expands the items inline (not for "Done today",
-  // where a repeating task's checklist has already been reset for next time).
+  // where a repeating task's checklist has already been reset for next time, nor for
+  // read-only week-view rows).
   const cl = x.checklist;
   let sub = '';
-  if (cl.length && ctx !== 'done') {
+  if (cl.length && ctx !== 'done' && !ghost) {
     const n = cl.filter((c) => c.done).length;
     const open = !!x.clOpen;
     meta.unshift(`<button type="button" class="cl-toggle${n === cl.length ? ' full' : ''}" aria-expanded="${open}"
@@ -274,7 +289,9 @@ function itemHTML(x, ctx) {
   const flag = x.priority === 2 ? '<span class="prio-flag">!</span>' : '';
 
   return `<li class="${cls.join(' ')}" data-id="${esc(x.id)}" data-ctx="${ctx}">
-    <button class="check" aria-label="${esc(t(checked ? 'undo' : 'markDone'))}"></button>
+    ${ghost
+    ? `<button class="check" disabled tabindex="-1" aria-label="${esc(t(ctx === 'hist' ? 'hDone' : 'planned'))}"></button>`
+    : `<button class="check" aria-label="${esc(t(checked ? 'undo' : 'markDone'))}"></button>`}
     <div class="body">
       <div class="t-main" role="button" tabindex="0">
         <div class="t-title">${flag}${esc(x.title)}</div>
@@ -319,6 +336,114 @@ function groupedByDate(items, ctx) {
 
 const emptyHTML = (icon, text) => `<div class="empty"><span class="big">${icon}</span>${esc(text)}</div>`;
 
+/* ----- week view ----- */
+
+let weekOffset = 0; // 0 = this week, -1 = last week, 1 = next week …
+
+/** ISO 8601 week number (weeks start on Monday; week 1 contains the year's first Thursday). */
+function isoWeekNumber(k) {
+  const thursday = S.addDays(k, 4 - S.isoWeekday(k));
+  return Math.floor(S.diffDays(`${thursday.slice(0, 4)}-01-01`, thursday) / 7) + 1;
+}
+
+/**
+ * Future dates within [from, to] on which a repeating task is expected, AFTER its real
+ * open instance. The real instance sits on its due date, or on today when overdue —
+ * missed dates are never projected, matching how completing it skips them.
+ */
+function projectedDates(x, from, to) {
+  const r = x.repeat;
+  if (!r || x.done || !x.due) return [];
+  const base = S.maxKey(x.due, today);
+  let left = r.endType === 'count' ? (r.endCount || 1) - (x.count || 0) - 1 : Infinity;
+  const out = [];
+  if (r.fromDone) {
+    // Assumes each time is done on its due date.
+    let d = base;
+    for (let i = 0; i < 1000 && left > 0; i++) {
+      d = S.addUnit(d, r.unit, Math.max(1, r.every | 0));
+      if (d > to || (r.endType === 'date' && r.endDate && d > r.endDate)) break;
+      left--;
+      if (d >= from) out.push(d);
+    }
+    return out;
+  }
+  // Fixed schedule: jump straight to the window, unless occurrences have to be counted.
+  let d = left === Infinity ? S.maxKey(base, S.addDays(from, -1)) : base;
+  for (let i = 0; i < 1000 && left > 0; i++) {
+    d = S.nextOccurrence(x, d);
+    if (!d || d > to) break;
+    left--;
+    if (d >= from) out.push(d);
+  }
+  return out;
+}
+
+function weekView() {
+  const ws = S.addDays(today, 1 - S.isoWeekday(today) + 7 * weekOffset);
+  const days = Array.from({ length: 7 }, (_, i) => S.addDays(ws, i));
+  const we = days[6];
+  const byDay = new Map(days.map((d) => [d, []]));
+  const add = (d, x, ctx, order) => { if (byDay.has(d)) byDay.get(d).push({ x, ctx, order }); };
+
+  for (const x of db.tasks) {
+    // What was finished on each day (only today's latest completion can be undone).
+    x.history.forEach((h, i) => {
+      if (h.action === 'done' && byDay.has(h.date)) add(h.date, x, h.date === today && i === 0 ? 'done' : 'hist', 3);
+    });
+    if (x.done || !x.due) continue;
+    const overdue = x.due < today;
+    add(overdue ? today : x.due, x, overdue ? 'overdue' : 'upcoming', overdue ? 0 : 1);
+    for (const d of projectedDates(x, ws, we)) add(d, x, 'proj', 2);
+  }
+
+  let open = 0;
+  const strip = days.map((d) => {
+    const n = byDay.get(d).filter((e) => e.ctx !== 'done' && e.ctx !== 'hist').length;
+    open += n;
+    const late = byDay.get(d).some((e) => e.ctx === 'overdue');
+    const cls = ['wd', d === today ? 'today' : '', d < today ? 'past' : ''].filter(Boolean).join(' ');
+    const label = fmt.full(d) + (n ? `, ${t('plannedCount', { n })}` : '') + (late ? `, ${t('overdue')}` : '');
+    return `<button type="button" class="${cls}" data-jump="${d}" aria-label="${esc(label)}">
+      <span>${esc(fmt.wdShort(S.isoWeekday(d)).replace(/\.$/, ''))}</span>
+      <b>${S.parse(d).getDate()}</b>
+      <i class="${late ? 'late' : ''}">${n || ''}</i>
+    </button>`;
+  }).join('');
+
+  const sections = days.map((d) => {
+    const items = byDay.get(d).sort((a, b) => a.order - b.order || byPrioTitle(a.x, b.x));
+    const label = `${cap(fmt.wdLong(S.isoWeekday(d)))}, ${fmt.date(d)}`;
+    const tag = d === today ? `<span class="day-tag">${esc(cap(t('rToday')))}</span>` : '';
+    return `<section class="section day${d === today ? ' is-today' : ''}${d < today ? ' is-past' : ''}" id="day-${d}">
+      <div class="section-head"><span>${esc(label)}</span>${tag}</div>
+      ${items.length
+    ? `<ul class="tasks">${items.map((e) => itemHTML(e.x, e.ctx)).join('')}</ul>`
+    : `<p class="day-empty">${esc(t('nothingPlanned'))}</p>`}
+    </section>`;
+  }).join('');
+
+  const range = `${fmt.date(ws)} – ${fmt.date(we)}`;
+  const nav = `<div class="weeknav">
+      <button type="button" class="icon-btn" data-week="-1" aria-label="${esc(t('prevWeek'))}">‹</button>
+      <button type="button" class="wk-label" data-week="0" title="${esc(t('thisWeek'))}">
+        <span>${esc(range)}</span>
+        <small>${esc(t('weekNo', { n: isoWeekNumber(ws) }))}${weekOffset ? ` · ${esc(t('backToThisWeek'))}` : ''}</small>
+      </button>
+      <button type="button" class="icon-btn" data-week="1" aria-label="${esc(t('nextWeek'))}">›</button>
+    </div>
+    <div class="weekstrip">${strip}</div>`;
+
+  return { html: nav + sections, sub: t(weekOffset === 0 ? 'weekOpenThis' : 'weekOpen', { n: open }) };
+}
+
+function modeSwitchHTML(mode) {
+  return `<div class="seg" role="group">
+    <button type="button" data-mode="list" aria-pressed="${mode === 'list'}" class="${mode === 'list' ? 'on' : ''}">${esc(t('modeList'))}</button>
+    <button type="button" data-mode="week" aria-pressed="${mode === 'week'}" class="${mode === 'week' ? 'on' : ''}">${esc(t('modeWeek'))}</button>
+  </div>`;
+}
+
 function render() {
   today = S.todayKey();
   const c = classify();
@@ -353,8 +478,16 @@ function render() {
     sub = c.overdue.length ? t('overdueCount', { n: c.overdue.length }) : '';
     html = c.overdue.length ? groupedByDate(c.overdue, 'overdue') : emptyHTML('👌', t('emptyOverdue'));
   } else if (view === 'upcoming') {
-    sub = c.upcoming.length ? t('plannedCount', { n: c.upcoming.length }) : '';
-    html = c.upcoming.length ? groupedByDate(c.upcoming, 'upcoming') : emptyHTML('🗓️', t('emptyUpcoming'));
+    const mode = db.settings.upcomingMode === 'list' ? 'list' : 'week';
+    html = modeSwitchHTML(mode);
+    if (mode === 'week') {
+      const w = weekView();
+      html += w.html;
+      sub = w.sub;
+    } else {
+      sub = c.upcoming.length ? t('plannedCount', { n: c.upcoming.length }) : '';
+      html += c.upcoming.length ? groupedByDate(c.upcoming, 'upcoming') : emptyHTML('🗓️', t('emptyUpcoming'));
+    }
   } else {
     renderCategoryChips();
     const q = search.trim().toLowerCase();
@@ -396,6 +529,26 @@ function renderCategoryChips() {
 /* ================= list events ================= */
 
 $('#list').addEventListener('click', (e) => {
+  const mode = e.target.closest('[data-mode]');
+  if (mode) {
+    db.settings.upcomingMode = mode.dataset.mode;
+    save();
+    renderKeepFocus(`[data-mode="${mode.dataset.mode}"]`);
+    return;
+  }
+  const wk = e.target.closest('[data-week]');
+  if (wk) {
+    const step = +wk.dataset.week;
+    weekOffset = step === 0 ? 0 : weekOffset + step;
+    renderKeepFocus(`[data-week="${step}"]`);
+    return;
+  }
+  const jump = e.target.closest('[data-jump]');
+  if (jump) {
+    const sec = document.getElementById('day-' + jump.dataset.jump);
+    if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
   const clear = e.target.closest('[data-clear]');
   if (clear) {
     e.stopPropagation();
@@ -425,6 +578,7 @@ $('#list').addEventListener('click', (e) => {
     return;
   }
   if (e.target.closest('.check')) {
+    if (li.dataset.ctx === 'proj' || li.dataset.ctx === 'hist') return; // read-only week-view rows
     if (li.dataset.ctx === 'done' || x.done) uncomplete(x);
     else complete(x, 'done');
   } else if (e.target.closest('.body')) {
