@@ -10,11 +10,15 @@ import * as S from './schedule.js';
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-const WALL = 26;   // wall height in px
+const WALL = 26;   // maximum wall height in px (walls scale down with small tiles)
 const GAP = 165;   // vertical distance between floors in px
 const MIN_SIZE = 4;
-const MAX_W = 20;
-const MAX_H = 16;
+const MAX_W = 30;  // grid size limits (more tiles = finer room shapes)
+const MAX_H = 24;
+// Staircases run "up" towards one side: S = down on the plan, N = up, E = right, W = left.
+const DIRS = ['S', 'W', 'N', 'E'];                 // clockwise order on the plan
+const DIR_ARROW = { S: '↓', W: '←', N: '↑', E: '→' };
+const DIR_TURN = { S: 0, N: 180, E: -90, W: 90 }; // rotation of the step run (drawn rising towards +y)
 const STEPS = 7;   // steps drawn per staircase
 
 // Glow colours on the dark 3D screen: cyan = all good (the hologram colour), then warmer = more urgent.
@@ -22,7 +26,8 @@ const COL = { red: '#ff4d5e', amber: '#ffb020', green: '#22d3ee', lime: '#a3e635
 const DEFAULT_ROT = -8;
 const DEFAULT_TILT = 60;
 
-export const emptyHouse = () => ({ w: 10, h: 8, floors: [], items: [] });
+// scale: how often "Finer grid ×2" was applied (1, 2, 4 …) — new items are sized to match.
+export const emptyHouse = () => ({ w: 10, h: 8, scale: 1, floors: [], items: [] });
 
 function clampInt(v, lo, hi, dflt) {
   const n = Math.round(Number(v));
@@ -35,6 +40,7 @@ export function normalizeHouse(h) {
   if (!h || typeof h !== 'object') return out;
   out.w = clampInt(h.w, MIN_SIZE, MAX_W, 10);
   out.h = clampInt(h.h, MIN_SIZE, MAX_H, 8);
+  out.scale = [1, 2, 4, 8].includes(h.scale) ? h.scale : 1;
   out.floors = (Array.isArray(h.floors) ? h.floors : [])
     .filter((f) => f && f.id)
     .map((f) => ({ id: String(f.id), name: String(f.name || '').slice(0, 30) }));
@@ -49,6 +55,7 @@ export function normalizeHouse(h) {
         id: String(i.id), floor: String(i.floor), kind,
         cat: String(i.cat || '').trim().slice(0, 40), // stairs have a name too (each staircase is its own "room")
         x: clampInt(i.x, 0, out.w - w, 0), y: clampInt(i.y, 0, out.h - hh, 0), w, h: hh,
+        ...(kind === 'stairs' ? { dir: DIRS.includes(i.dir) ? i.dir : 'S' } : {}),
       };
     })
     .filter((i) => i.kind === 'stairs' || i.cat);
@@ -123,6 +130,7 @@ export function createHouse(app) {
   let selected = null;  // selected house item id
   let cell = 26;        // px per grid cell in the 3D view (before zoom); adapts to the house size
   let fit = 1;          // automatic scale so the whole house fits the stage; the user's zoom multiplies it
+  let wall = WALL;      // wall height for the current tile size
 
   /* ---------- room status ---------- */
 
@@ -210,7 +218,8 @@ export function createHouse(app) {
   function stageHTML() {
     const h = H();
     const floors = floorSel === 'all' ? h.floors : h.floors.filter((f) => f.id === floorSel);
-    cell = Math.max(16, Math.min(34, Math.floor(210 / Math.max(h.w, h.h))));
+    cell = Math.max(10, Math.min(34, Math.floor(210 / Math.max(h.w, h.h))));
+    wall = Math.round(Math.max(12, Math.min(WALL, cell * 1.1))); // finer grids get lower walls
     const W = h.w * cell;
     const D = h.h * cell;
     const zc = ((floors.length - 1) * GAP) / 2;
@@ -219,7 +228,7 @@ export function createHouse(app) {
     // Fit the default (front-on) view into the stage: projected height of the stacked floors, and the
     // width including the floor tags on the left.
     const rad = (DEFAULT_TILT * Math.PI) / 180;
-    const projH = (floors.length - 1) * GAP * Math.sin(rad) + D * Math.cos(rad) + WALL + 40;
+    const projH = (floors.length - 1) * GAP * Math.sin(rad) + D * Math.cos(rad) + wall + 40;
     const listEl = document.getElementById('list');
     const cs = getComputedStyle(listEl);
     const stageW = (listEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) || 350;
@@ -238,7 +247,7 @@ export function createHouse(app) {
       </div>`;
     }).join('');
     return `<div class="stage" data-hstage style="height:${height}px">
-      <div class="scene" style="width:${W}px;height:${D}px;--rot:${rot}deg;--tilt:${tilt}deg;--zoom:${fit * zoom};--zc:${zc}px;--wh:${WALL}px;--shift:${Math.round(62 * fit)}px">${html}</div>
+      <div class="scene" style="width:${W}px;height:${D}px;--rot:${rot}deg;--tilt:${tilt}deg;--zoom:${fit * zoom};--zc:${zc}px;--wh:${wall}px;--shift:${Math.round(62 * fit)}px">${html}</div>
       <div class="stage-btns">
         <button type="button" data-hview="left" aria-label="${esc(t('rotateLeft'))}">⟲</button>
         <button type="button" data-hview="right" aria-label="${esc(t('rotateRight'))}">⟳</button>
@@ -257,9 +266,21 @@ export function createHouse(app) {
     const due = st.overdue + st.dueToday;
     if (it.kind === 'stairs') {
       // A staircase is its own "room" with tasks: steps glow in its status colour, with name and badge.
-      const steps = Array.from({ length: STEPS }, (_, i) => `<i class="step" style="top:${(i * 100) / STEPS}%;height:${100 / STEPS}%;transform:translateZ(${Math.round(((i + 1) * GAP) / STEPS)}px)"></i>`).join('');
+      // Drawn as a run of solid steps (tread + riser) rising towards +y, then turned to its direction.
+      const dir = it.dir || 'S';
+      const sideways = dir === 'E' || dir === 'W';
+      const run = (sideways ? it.w : it.h) * cell;    // length of the run
+      const across = (sideways ? it.h : it.w) * cell; // width of the steps
+      const depth = run / STEPS;
+      const steps = Array.from({ length: STEPS }, (_, i) => {
+        const z0 = Math.round((i * GAP) / STEPS);
+        const z1 = Math.round(((i + 1) * GAP) / STEPS);
+        return `<i class="step" style="top:${(i * depth).toFixed(1)}px;height:${depth.toFixed(1)}px;transform:translateZ(${z1}px)"></i>`
+          + `<i class="riser" style="top:${(i * depth).toFixed(1)}px;height:${z1 - z0}px;transform:translateZ(${z0}px) rotateX(90deg)"></i>`;
+      }).join('');
       const nameW = it.w * cell + 24 - (due ? 22 : 0);
-      return `<div class="r3d stairs${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">${steps}
+      return `<div class="r3d stairs${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">
+        <div class="stair-run" style="width:${across}px;height:${run}px;transform:translate(-50%, -50%) rotateZ(${DIR_TURN[dir]}deg)">${steps}</div>
         <span class="lbl" title="${esc(it.cat)}"><span class="lbl-t" style="max-width:${Math.max(30, nameW)}px">${esc(it.cat)}</span>${due ? `<b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
       </div>`;
     }
@@ -529,7 +550,7 @@ export function createHouse(app) {
       const stairX = width >= 10 ? Math.floor((width - 2) / 2) : width - 2;
       if (floors.length > 1) {
         floors.forEach((f, i) => {
-          trial.items.push({ id: i < floors.length - 1 ? uid() : 'landing', floor: f.id, kind: 'stairs', cat: '', x: stairX, y: 0, w: 2, h: 3 });
+          trial.items.push({ id: i < floors.length - 1 ? uid() : 'landing', floor: f.id, kind: 'stairs', cat: '', dir: 'S', x: stairX, y: 0, w: 2, h: 3 });
         });
       }
       let dropped = 0;
@@ -594,7 +615,7 @@ export function createHouse(app) {
   const cellPx = () => {
     const h = H();
     const avail = Math.min(560, (body.clientWidth || 340) - 34);
-    return Math.max(12, Math.floor(Math.min(avail / h.w, 460 / h.h))); // shrink rather than overflow
+    return Math.max(10, Math.floor(Math.min(avail / h.w, 460 / h.h))); // shrink rather than overflow
   };
 
   function overlaps(it) {
@@ -602,14 +623,19 @@ export function createHouse(app) {
       && it.x < b.x + b.w && b.x < it.x + it.w && it.y < b.y + b.h && b.y < it.y + it.h);
   }
 
+  const planLabel = (it) => (it.kind === 'stairs' ? `🪜 ${it.cat || t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim());
+
   function planItemHTML(it, cell, ghost) {
-    const label = it.kind === 'stairs' ? `🪜 ${it.cat || t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim();
+    const label = planLabel(it);
+    const arrow = it.kind === 'stairs' ? DIR_ARROW[it.dir || 'S'] : '';
     const color = app.roomMeta(it.cat || t('stairs')).color;
-    const cls = ['pitem', it.kind, ghost ? 'ghost' : '', it.id === editSel ? 'sel' : '', !ghost && overlaps(it) ? 'overlap' : ''].filter(Boolean).join(' ');
+    const cls = ['pitem', it.kind, it.kind === 'stairs' ? `dir-${it.dir || 'S'}` : '', ghost ? 'ghost' : '', it.id === editSel ? 'sel' : '', !ghost && overlaps(it) ? 'overlap' : ''].filter(Boolean).join(' ');
     // Real items are focusable: Enter/Space selects, arrow keys move, Shift+arrows resize.
-    const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(label)}"`;
+    const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(`${label} ${arrow}`.trim())}"`;
+    // The resize corner never covers most of a small box (so it can still be dragged).
+    const hs = Math.max(10, Math.min(22, Math.floor(Math.min(it.w, it.h) * cell * 0.4)));
     return `<div class="${cls}"${a11y} style="left:${it.x * cell}px;top:${it.y * cell}px;width:${it.w * cell}px;height:${it.h * cell}px;--c:${color}">
-      <span>${esc(label)}</span>${it.id === editSel && !ghost ? `<i class="phandle" data-phandle aria-hidden="true"></i>` : ''}
+      ${arrow ? `<b class="pdir" aria-hidden="true">${arrow}</b>` : ''}<span>${esc(label)}</span>${it.id === editSel && !ghost ? `<i class="phandle" data-phandle aria-hidden="true" style="width:${hs}px;height:${hs}px"></i>` : ''}
     </div>`;
   }
 
@@ -639,6 +665,8 @@ export function createHouse(app) {
       <div class="h-size">
         <span>${esc(t('width'))}</span><button type="button" data-esize="w,-1" aria-label="${esc(t('width'))} −">−</button><b>${h.w}</b><button type="button" data-esize="w,1" aria-label="${esc(t('width'))} +">+</button>
         <span>${esc(t('depth'))}</span><button type="button" data-esize="h,-1" aria-label="${esc(t('depth'))} −">−</button><b>${h.h}</b><button type="button" data-esize="h,1" aria-label="${esc(t('depth'))} +">+</button>
+        <button type="button" class="btn h-fine" data-efine ${h.w * 2 > MAX_W || h.h * 2 > MAX_H ? 'disabled' : ''}
+          title="${esc(t('finerHint'))}">${esc(t('finer'))}</button>
       </div>
       ${selBarHTML(sel)}
       <div class="plan" style="width:${h.w * cell}px;height:${h.h * cell}px;--cell:${cell}px">
@@ -675,13 +703,32 @@ export function createHouse(app) {
   function selBarHTML(sel) {
     if (!sel) return `<div class="h-selbar empty"><span>${esc(t('selectHint'))}</span></div>`;
     const remove = `<button type="button" class="icon-btn h-del" data-eremove aria-label="${esc(t('removeFromHouse'))}" title="${esc(t('removeFromHouse'))}">🗑️</button>`;
+    const rotate = `<button type="button" class="icon-btn h-del" data-erotate aria-label="${esc(t('rotate'))}" title="${esc(t('rotate'))} (R)">⟳</button>`;
     const { icon, color } = app.roomMeta(sel.cat);
     return `<div class="h-selbar" style="--c:${color}">
       <label class="field grow"><span>${esc(selBarLabel(icon))}</span>
         <input id="eRoomName" value="${esc(sel.cat)}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-describedby="eRenameHint"></label>
-      ${remove}
+      ${rotate}${remove}
       <span id="eRenameHint" hidden>${esc(t('renameHint'))}</span>
     </div>`;
+  }
+
+  /**
+   * Turn an item by 90° clockwise around its centre: width and depth swap (kept inside the floor)
+   * and a staircase's "up" direction turns with it.
+   */
+  function rotateItem(it) {
+    const h = H();
+    if (it.h > h.w || it.w > h.h) { editMsg = t('tooLongToTurn'); return false; } // wouldn't fit turned
+    const nw = it.h;
+    const nh = it.w;
+    // Shift by half the size change, truncated towards zero, so four turns land back where they started.
+    it.x = Math.max(0, Math.min(h.w - nw, it.x + Math.trunc((it.w - nw) / 2)));
+    it.y = Math.max(0, Math.min(h.h - nh, it.y + Math.trunc((it.h - nh) / 2)));
+    it.w = nw;
+    it.h = nh;
+    if (it.kind === 'stairs') it.dir = DIRS[(DIRS.indexOf(it.dir || 'S') + 1) % 4];
+    return true;
   }
 
   /** Is this name used by a staircase on the plan? (Staircases never share their name.) */
@@ -708,12 +755,12 @@ export function createHouse(app) {
     // renameRoom already updated the items (cat === name). Refresh every box of this room on the plan —
     // label and colour (after a merge the existing room's colour wins).
     const { icon, color } = app.roomMeta(name);
-    const label = `${icon || ''} ${name}`.trim();
     body.querySelectorAll('[data-pitem]').forEach((el) => {
       const item = H().items.find((i) => i.id === el.dataset.pitem);
       if (!item || item.cat !== name) return;
+      const label = planLabel(item);
       el.querySelector('span').textContent = label;
-      el.setAttribute('aria-label', label);
+      el.setAttribute('aria-label', `${label} ${item.kind === 'stairs' ? DIR_ARROW[item.dir || 'S'] : ''}`.trim());
       el.style.setProperty('--c', color);
     });
     input.value = name;
@@ -733,12 +780,16 @@ export function createHouse(app) {
   /** Place a new item on the current floor in the first free spot. */
   function place(kind, cat) {
     const h = H();
-    let [w, hh] = kind === 'stairs' ? [2, 3] : (SIZES[kindOf(cat)] || [3, 2]);
+    // Default sizes are for the normal tile size; after "Finer grid ×2" they grow with the grid.
+    const k = h.scale || 1;
+    let [w, hh] = (kind === 'stairs' ? [2, 3] : (SIZES[kindOf(cat)] || [3, 2])).map((v) => v * k);
+    w = Math.min(w, h.w);
+    hh = Math.min(hh, h.h);
     let spot = findSpot(h, editFloor, w, hh) || findSpot(h, editFloor, hh, w);
     if (spot && !findSpot(h, editFloor, w, hh)) [w, hh] = [hh, w];
     if (!spot) { w = 1; hh = 1; spot = findSpot(h, editFloor, 1, 1); }
     if (!spot) { editMsg = t('noFreeSpace'); renderEditor(); return false; }
-    const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh };
+    const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh, ...(kind === 'stairs' ? { dir: 'S' } : {}) };
     h.items.push(it);
     if (kind === 'room') ensureRoom(cat); else nameStairs();
     editSel = it.id;
@@ -756,7 +807,7 @@ export function createHouse(app) {
   }
 
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-efloor],[data-eaddfloor],[data-edelfloor],[data-esize],[data-eaddroom],[data-eaddstairs],[data-epick],[data-epicknew],[data-eremove],[data-estartover]');
+    const el = e.target.closest('[data-efloor],[data-eaddfloor],[data-edelfloor],[data-esize],[data-eaddroom],[data-eaddstairs],[data-epick],[data-epicknew],[data-eremove],[data-estartover],[data-erotate],[data-efine]');
     if (!el) return;
     const h = H();
     const d = el.dataset;
@@ -780,6 +831,15 @@ export function createHouse(app) {
       // Keep everything inside the (possibly smaller) floor.
       for (const it of h.items) {
         if (dim === 'w') { it.w = Math.min(it.w, h.w); it.x = Math.min(it.x, h.w - it.w); } else { it.h = Math.min(it.h, h.h); it.y = Math.min(it.y, h.h - it.h); }
+      }
+    } else if (el.hasAttribute('data-erotate')) {
+      const it = h.items.find((i) => i.id === editSel);
+      if (it) rotateItem(it);
+    } else if (el.hasAttribute('data-efine')) {
+      // Split every tile into 2×2: same layout, twice the detail.
+      if (h.w * 2 <= MAX_W && h.h * 2 <= MAX_H) {
+        h.w *= 2; h.h *= 2; h.scale = Math.min(8, (h.scale || 1) * 2);
+        for (const it of h.items) { it.x *= 2; it.y *= 2; it.w *= 2; it.h *= 2; }
       }
     } else if (el.hasAttribute('data-eaddroom')) { picking = !picking; } else if (el.hasAttribute('data-eaddstairs')) { place('stairs'); return; } else if (d.epick) { if (usedByStairs(d.epick)) { editMsg = t('stairsSeparate'); } else { place('room', d.epick); return; } } else if (el.hasAttribute('data-epicknew')) { addNewRoomFromInput(); return; } else if (el.hasAttribute('data-eremove')) {
       h.items = h.items.filter((i) => i.id !== editSel);
@@ -829,6 +889,9 @@ export function createHouse(app) {
     const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (e.key === 'Enter' || e.key === ' ') {
       editSel = editSel === it.id ? null : it.id;
+    } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      editSel = it.id;
+      rotateItem(it);
     } else if (step) {
       editSel = it.id;
       if (e.shiftKey) {
