@@ -2,7 +2,7 @@ import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 import { createHouse, normalizeHouse, emptyHouse } from './house.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
   lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',

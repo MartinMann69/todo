@@ -4,7 +4,9 @@
 // Data (db.house):
 //   { w, h,                         grid size of every floor, in cells
 //     floors: [{ id, name }],       index 0 = lowest floor
-//     items:  [{ id, floor, kind: 'room' | 'stairs', cat, x, y, w, h }] }   cat = room name
+//     items:  [{ id, floor, kind: 'room' | 'stairs', cat, x, y, w, h, dir?, vert? }] }   cat = room name
+//   stairs: dir = which way you walk on the plan (S/W/N/E), vert = 'up' (to the floor above, default)
+//   or 'down' (to the floor below)
 
 import * as S from './schedule.js';
 
@@ -55,7 +57,7 @@ export function normalizeHouse(h) {
         id: String(i.id), floor: String(i.floor), kind,
         cat: String(i.cat || '').trim().slice(0, 40), // stairs have a name too (each staircase is its own "room")
         x: clampInt(i.x, 0, out.w - w, 0), y: clampInt(i.y, 0, out.h - hh, 0), w, h: hh,
-        ...(kind === 'stairs' ? { dir: DIRS.includes(i.dir) ? i.dir : 'S' } : {}),
+        ...(kind === 'stairs' ? { dir: DIRS.includes(i.dir) ? i.dir : 'S', vert: i.vert === 'down' ? 'down' : 'up' } : {}),
       };
     })
     .filter((i) => i.kind === 'stairs' || i.cat);
@@ -222,13 +224,19 @@ export function createHouse(app) {
     wall = Math.round(Math.max(12, Math.min(WALL, cell * 1.1))); // finer grids get lower walls
     const W = h.w * cell;
     const D = h.h * cell;
-    const zc = ((floors.length - 1) * GAP) / 2;
+    // Stairs leading below the lowest shown floor (or above the highest) reach one floor further:
+    // count that reach, so the whole flight fits in the view.
+    const hasStairs = (f, vert) => !!f && h.items.some((i) => i.floor === f.id && i.kind === 'stairs' && (i.vert === 'down' ? 'down' : 'up') === vert);
+    const reachDown = hasStairs(floors[0], 'down') ? GAP : 0;
+    const reachUp = hasStairs(floors[floors.length - 1], 'up') ? GAP : 0;
+    const spanZ = (floors.length - 1) * GAP + reachDown + reachUp;
+    const zc = (floors.length - 1) * GAP / 2 + (reachUp - reachDown) / 2;
     // Never taller than ~55% of the screen: the stage captures touches, so the page must stay scrollable.
-    const height = Math.max(240, Math.min(560, 300 + (floors.length - 1) * 95, Math.round(window.innerHeight * 0.55)));
+    const height = Math.max(240, Math.min(560, 300 + Math.round((spanZ / GAP) * 95), Math.round(window.innerHeight * 0.55)));
     // Fit the default (front-on) view into the stage: projected height of the stacked floors, and the
     // width including the floor tags on the left.
     const rad = (DEFAULT_TILT * Math.PI) / 180;
-    const projH = (floors.length - 1) * GAP * Math.sin(rad) + D * Math.cos(rad) + wall + 40;
+    const projH = spanZ * Math.sin(rad) + D * Math.cos(rad) + wall + 40;
     const listEl = document.getElementById('list');
     const cs = getComputedStyle(listEl);
     const stageW = (listEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) || 350;
@@ -274,15 +282,18 @@ export function createHouse(app) {
       const across = (sideways ? it.h : it.w) * cell; // width of the steps
       const depth = run / STEPS;
       const thick = Math.round(GAP / STEPS * 0.55);  // block height: leaves a gap to the next block
+      const down = it.vert === 'down';         // down: from this floor to the one below
       const faces = '<i class="sf st"></i><i class="sf sb"></i><i class="sf sn"></i><i class="sf ss"></i><i class="sf sw"></i><i class="sf se"></i>';
       const steps = Array.from({ length: STEPS }, (_, i) => {
-        const z = Math.round(((i + 1) * GAP) / STEPS);
+        // Up: step i is (i+1)/STEPS of the way to the floor above. Down: the same flight seen from
+        // the top, so the first step is level with this floor and the last is one step above the floor below.
+        const z = down ? -Math.round((i * GAP) / STEPS) : Math.round(((i + 1) * GAP) / STEPS);
         return `<i class="sbox" style="top:${(i * depth).toFixed(1)}px;height:${(depth * 1.15).toFixed(1)}px;transform:translateZ(${z}px)">${faces}</i>`;
       }).join('')
         // Two slanted side rails (thin boxes) carry the blocks, so the climb reads as one angled flight.
-        + ['calc(12% - 5px)', 'calc(88% + 1px)'].map((left) => `<i class="sbox rail" style="left:${left};height:${Math.hypot(run, GAP).toFixed(1)}px;transform:rotateX(${(Math.atan2(GAP, run) * 180 / Math.PI).toFixed(2)}deg)">${faces}</i>`).join('');
+        + ['calc(12% - 5px)', 'calc(88% + 1px)'].map((left) => `<i class="sbox rail" style="left:${left};height:${Math.hypot(run, GAP).toFixed(1)}px;transform:rotateX(${((down ? -1 : 1) * Math.atan2(GAP, run) * 180 / Math.PI).toFixed(2)}deg)">${faces}</i>`).join('');
       const nameW = it.w * cell + 24 - (due ? 22 : 0);
-      return `<div class="r3d stairs${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">
+      return `<div class="r3d stairs${down ? ' down' : ''}${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">
         <div class="stair-run" style="width:${across}px;height:${run}px;--t:${thick}px;transform:translate(-50%, -50%) rotateZ(${DIR_TURN[dir]}deg)">${steps}</div>
         <span class="lbl" title="${esc(it.cat)}"><span class="lbl-t" style="max-width:${Math.max(30, nameW)}px">${esc(it.cat)}</span>${due ? `<b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
       </div>`;
@@ -553,7 +564,7 @@ export function createHouse(app) {
       const stairX = width >= 10 ? Math.floor((width - 2) / 2) : width - 2;
       if (floors.length > 1) {
         floors.forEach((f, i) => {
-          trial.items.push({ id: i < floors.length - 1 ? uid() : 'landing', floor: f.id, kind: 'stairs', cat: '', dir: 'S', x: stairX, y: 0, w: 2, h: 3 });
+          trial.items.push({ id: i < floors.length - 1 ? uid() : 'landing', floor: f.id, kind: 'stairs', cat: '', dir: 'S', vert: 'up', x: stairX, y: 0, w: 2, h: 3 });
         });
       }
       let dropped = 0;
@@ -626,15 +637,18 @@ export function createHouse(app) {
       && it.x < b.x + b.w && b.x < it.x + it.w && it.y < b.y + b.h && b.y < it.y + it.h);
   }
 
+  /** Plan marker for a staircase: ▲ up / ▼ down, then the way you walk (↓ ← ↑ →). '' for rooms. */
+  const stairDir = (it) => (it.kind === 'stairs' ? `${it.vert === 'down' ? '▼' : '▲'}${DIR_ARROW[it.dir || 'S']}` : '');
+  const stairDirWords = (it) => (it.kind === 'stairs' ? `${t(it.vert === 'down' ? 'stairsDown' : 'stairsUp')}, ${t('walk_' + (it.dir || 'S'))}` : '');
   const planLabel = (it) => (it.kind === 'stairs' ? `🪜 ${it.cat || t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim());
 
   function planItemHTML(it, cell, ghost) {
     const label = planLabel(it);
-    const arrow = it.kind === 'stairs' ? DIR_ARROW[it.dir || 'S'] : '';
+    const arrow = stairDir(it);
     const color = app.roomMeta(it.cat || t('stairs')).color;
     const cls = ['pitem', it.kind, it.kind === 'stairs' ? `dir-${it.dir || 'S'}` : '', ghost ? 'ghost' : '', it.id === editSel ? 'sel' : '', !ghost && overlaps(it) ? 'overlap' : ''].filter(Boolean).join(' ');
     // Real items are focusable: Enter/Space selects, arrow keys move, Shift+arrows resize.
-    const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(`${label} ${arrow}`.trim())}"`;
+    const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(`${label} ${stairDirWords(it)}`.trim())}"`;
     // The resize corner never covers most of a small box (so it can still be dragged).
     const hs = Math.max(10, Math.min(22, Math.floor(Math.min(it.w, it.h) * cell * 0.4)));
     return `<div class="${cls}"${a11y} style="left:${it.x * cell}px;top:${it.y * cell}px;width:${it.w * cell}px;height:${it.h * cell}px;--c:${color}">
@@ -707,11 +721,14 @@ export function createHouse(app) {
     if (!sel) return `<div class="h-selbar empty"><span>${esc(t('selectHint'))}</span></div>`;
     const remove = `<button type="button" class="icon-btn h-del" data-eremove aria-label="${esc(t('removeFromHouse'))}" title="${esc(t('removeFromHouse'))}">🗑️</button>`;
     const rotate = `<button type="button" class="icon-btn h-del" data-erotate aria-label="${esc(t('rotate'))}" title="${esc(t('rotate'))} (R)">⟳</button>`;
+    const down = sel.vert === 'down';
+    const vert = sel.kind !== 'stairs' ? '' : `<button type="button" class="icon-btn h-del h-vert" data-evert
+      aria-label="${esc(`${t(down ? 'stairsDown' : 'stairsUp')} – ${t('vertHint')}`)}" title="${esc(`${t(down ? 'stairsDown' : 'stairsUp')} – ${t('vertHint')}`)}">${down ? '▼' : '▲'}</button>`;
     const { icon, color } = app.roomMeta(sel.cat);
     return `<div class="h-selbar" style="--c:${color}">
       <label class="field grow"><span>${esc(selBarLabel(icon))}</span>
         <input id="eRoomName" value="${esc(sel.cat)}" maxlength="40" autocomplete="off" enterkeyhint="done" aria-describedby="eRenameHint"></label>
-      ${rotate}${remove}
+      ${vert}${rotate}${remove}
       <span id="eRenameHint" hidden>${esc(t('renameHint'))}</span>
     </div>`;
   }
@@ -763,7 +780,7 @@ export function createHouse(app) {
       if (!item || item.cat !== name) return;
       const label = planLabel(item);
       el.querySelector('span').textContent = label;
-      el.setAttribute('aria-label', `${label} ${item.kind === 'stairs' ? DIR_ARROW[item.dir || 'S'] : ''}`.trim());
+      el.setAttribute('aria-label', `${label} ${stairDirWords(item)}`.trim());
       el.style.setProperty('--c', color);
     });
     input.value = name;
@@ -780,6 +797,9 @@ export function createHouse(app) {
     }
   }
 
+  /** Is this the top floor of a house with more than one floor? (Stairs there can only lead down.) */
+  const topFloorWithBelow = (h, floorId) => h.floors.length > 1 && h.floors[h.floors.length - 1].id === floorId;
+
   /** Place a new item on the current floor in the first free spot. */
   function place(kind, cat) {
     const h = H();
@@ -792,7 +812,7 @@ export function createHouse(app) {
     if (spot && !findSpot(h, editFloor, w, hh)) [w, hh] = [hh, w];
     if (!spot) { w = 1; hh = 1; spot = findSpot(h, editFloor, 1, 1); }
     if (!spot) { editMsg = t('noFreeSpace'); renderEditor(); return false; }
-    const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh, ...(kind === 'stairs' ? { dir: 'S' } : {}) };
+    const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh, ...(kind === 'stairs' ? { dir: 'S', vert: topFloorWithBelow(h, editFloor) ? 'down' : 'up' } : {}) };
     h.items.push(it);
     if (kind === 'room') ensureRoom(cat); else nameStairs();
     editSel = it.id;
@@ -810,7 +830,7 @@ export function createHouse(app) {
   }
 
   body.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-efloor],[data-eaddfloor],[data-edelfloor],[data-esize],[data-eaddroom],[data-eaddstairs],[data-epick],[data-epicknew],[data-eremove],[data-estartover],[data-erotate],[data-efine]');
+    const el = e.target.closest('[data-efloor],[data-eaddfloor],[data-edelfloor],[data-esize],[data-eaddroom],[data-eaddstairs],[data-epick],[data-epicknew],[data-eremove],[data-estartover],[data-erotate],[data-evert],[data-efine]');
     if (!el) return;
     const h = H();
     const d = el.dataset;
@@ -838,6 +858,9 @@ export function createHouse(app) {
     } else if (el.hasAttribute('data-erotate')) {
       const it = h.items.find((i) => i.id === editSel);
       if (it) rotateItem(it);
+    } else if (el.hasAttribute('data-evert')) {
+      const it = h.items.find((i) => i.id === editSel);
+      if (it && it.kind === 'stairs') it.vert = it.vert === 'down' ? 'up' : 'down';
     } else if (el.hasAttribute('data-efine')) {
       // Split every tile into 2×2: same layout, twice the detail.
       if (h.w * 2 <= MAX_W && h.h * 2 <= MAX_H) {
@@ -856,6 +879,9 @@ export function createHouse(app) {
     }
     app.save();
     renderEditor();
+    // The redraw replaces the buttons: keep keyboard focus on the one just used.
+    const again = ['data-evert', 'data-erotate'].find((a) => el.hasAttribute(a));
+    if (again) { const b = body.querySelector(`[${again}]`); if (b) b.focus({ preventScroll: true }); }
   });
 
   // Floor names are saved while typing, without rebuilding the editor around the focused field
