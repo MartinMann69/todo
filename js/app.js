@@ -2,7 +2,7 @@ import * as S from './schedule.js';
 import { STR, detectLang, ordinal, describeRepeat } from './i18n.js';
 import { createHouse, normalizeHouse, emptyHouse } from './house.js';
 
-const VERSION = '1.5.3';
+const VERSION = '1.6.0';
 const KEY = 'todo.v1';
 const DEFAULT_SETTINGS = {
   lang: 'auto', theme: 'auto', overdueInToday: true, autoComplete: true, upcomingMode: 'week',
@@ -81,6 +81,7 @@ function firstGrapheme(v) {
 
 /** Icon guessed from a room's name (English and German) until the user picks one. */
 const ICON_GUESSES = [
+  [/\bstairs?\b|\bstaircase|treppe/i, '🪜'], // not "Upstairs bathroom"/"Downstairs WC"
   [/kitchen|küche|kueche|cook|koch/i, '🍳'], [/bath|bad|wc|toilet|dusche|shower/i, '🛁'],
   [/garden|garten|yard|balkon|balcony|plant|pflanz/i, '🌱'], [/living|wohn|lounge|sofa/i, '🛋️'],
   [/bed|schlaf/i, '🛏️'], [/laundry|wäsche|waesche/i, '🧺'], [/\bcars?\b|\bauto\b|garage/i, '🚗'],
@@ -1542,6 +1543,11 @@ function setRoomMeta(name, patch) {
 function renameRoom(from, to) {
   to = String(to || '').trim().slice(0, 40);
   if (!to || to === from) return null;
+  if (house.stairConflict(from, to)) { // staircases always stay separate
+    alert(t('stairsSeparate'));
+    renderRooms();
+    return null;
+  }
   const exists = allRooms().includes(to);
   if (exists && !confirm(t('confirmMergeRoom', { r: to }))) { renderRooms(); return null; }
   for (const x of db.tasks) if (x.category === from) x.category = to;
@@ -1704,6 +1710,7 @@ const house = createHouse({
 $('#appVersion').textContent = VERSION;
 applyTheme();
 applyLanguage();
+house.init(); // give older, unnamed staircases their own name (needs the language)
 render();
 
 // Re-render when the day changes (app left open overnight or resumed from background),

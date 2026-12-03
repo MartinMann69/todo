@@ -562,10 +562,15 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 }
 .lbl b.late { background: var(--danger); }
 .r3d.stairs { background: transparent; box-shadow: none; }
-.r3d .step {
+.r3d .step { /* glows in the staircase's status colour */
   position: absolute; left: 12%; width: 76%;
-  background: rgba(34, 211, 238, .16);
-  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .9), 0 0 6px rgba(34, 211, 238, .45);
+  background: color-mix(in srgb, var(--c, #22d3ee) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--c, #22d3ee), 0 0 6px color-mix(in srgb, var(--c, #22d3ee) 45%, transparent);
+}
+.r3d.stairs.sel { background: transparent; box-shadow: none; }
+.r3d.stairs.sel .step {
+  background: color-mix(in srgb, var(--c) 32%, transparent);
+  box-shadow: inset 0 0 0 2px #fff, 0 0 12px var(--c);
 }
 .stage-btns { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 4px; }
 .stage-btns button {

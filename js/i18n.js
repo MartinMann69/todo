@@ -95,6 +95,7 @@ export const STR = {
     renameRoom: 'Rename room', roomNameLabel: 'Name', renameHint: 'Renames the room everywhere — its tasks too.',
     otherRoom: 'Or show a different room here', renamePrompt: 'New name for “{r}”:',
     selectHint: 'Tap a room to rename, move or remove it.', renameShort: 'tap to rename',
+    stairsSeparate: 'Each staircase keeps its own name and tasks — this name is already used by another staircase or room.',
   },
 
   de: {
@@ -191,6 +192,7 @@ export const STR = {
     renameRoom: 'Raum umbenennen', roomNameLabel: 'Name', renameHint: 'Benennt den Raum überall um – auch bei seinen Aufgaben.',
     otherRoom: 'Oder hier einen anderen Raum zeigen', renamePrompt: 'Neuer Name für „{r}“:',
     selectHint: 'Tippe auf einen Raum, um ihn umzubenennen, zu verschieben oder zu entfernen.', renameShort: 'zum Umbenennen tippen',
+    stairsSeparate: 'Jede Treppe behält ihren eigenen Namen und ihre Aufgaben – dieser Name gehört schon zu einer anderen Treppe oder einem Raum.',
   },
 };
 

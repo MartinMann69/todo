@@ -18,7 +18,7 @@ const MAX_H = 16;
 const STEPS = 7;   // steps drawn per staircase
 
 // Glow colours on the dark 3D screen: cyan = all good (the hologram colour), then warmer = more urgent.
-const COL = { red: '#ff4d5e', amber: '#ffb020', green: '#22d3ee', lime: '#a3e635', grey: '#5f7f8f', wood: '#22d3ee' };
+const COL = { red: '#ff4d5e', amber: '#ffb020', green: '#22d3ee', lime: '#a3e635', grey: '#5f7f8f' };
 const DEFAULT_ROT = -8;
 const DEFAULT_TILT = 60;
 
@@ -47,7 +47,7 @@ export function normalizeHouse(h) {
       const hh = clampInt(i.h, 1, out.h, 2);
       return {
         id: String(i.id), floor: String(i.floor), kind,
-        cat: kind === 'room' ? String(i.cat || '').trim().slice(0, 40) : '',
+        cat: String(i.cat || '').trim().slice(0, 40), // stairs have a name too (each staircase is its own "room")
         x: clampInt(i.x, 0, out.w - w, 0), y: clampInt(i.y, 0, out.h - hh, 0), w, h: hh,
       };
     })
@@ -94,6 +94,8 @@ const LAYOUTS = {
   one: ['ground'], two: ['ground', 'upper'], twoB: ['basement', 'ground', 'upper'], threeB: ['basement', 'ground', 'upper', 'attic'],
 };
 
+// Names of staircases ("Stairs Basement", "Treppe Keller" …) — never auto-placed as rooms.
+const STAIR_NAME = /\bstairs?\b|\bstaircase\b|treppe/i;
 const kindOf = (name) => (KIND_RULES.find(([, re]) => re.test(name)) || [])[0] || null;
 
 /** First free spot for a w×h block on a floor, or null. */
@@ -150,7 +152,7 @@ export function createHouse(app) {
     return st.overdue ? COL.red : st.dueToday ? COL.amber : COL.green;
   }
 
-  const floorColor = (it, st) => (it.kind === 'stairs' ? COL.wood : mode() === 'colour' ? app.roomMeta(it.cat).color : statusColor(st));
+  const floorColor = (it, st) => (mode() === 'colour' ? app.roomMeta(it.cat).color : statusColor(st));
 
   /** "2 overdue · 1 today · last done 3 days ago" */
   function statsText(st) {
@@ -163,7 +165,7 @@ export function createHouse(app) {
   }
 
   const floorName = (id) => (H().floors.find((f) => f.id === id) || {}).name || '';
-  const placedCats = () => new Set(H().items.filter((i) => i.kind === 'room').map((i) => i.cat));
+  const placedCats = () => new Set(H().items.filter((i) => i.cat).map((i) => i.cat));
 
   /* ---------- view ---------- */
 
@@ -174,6 +176,7 @@ export function createHouse(app) {
   }
 
   function viewHTML() {
+    nameStairs();
     const h = H();
     if (!h.floors.length) return setupHTML();
     if (floorSel !== 'all' && !h.floors.some((f) => f.id === floorSel)) floorSel = 'all';
@@ -250,12 +253,16 @@ export function createHouse(app) {
     // Rooms are drawn a little smaller than their cells so each reads as its own glass box.
     const g = it.kind === 'stairs' ? 0 : Math.max(2, Math.round(cell * 0.12));
     const box = `left:${it.x * cell + g}px;top:${it.y * cell + g}px;width:${it.w * cell - 2 * g}px;height:${it.h * cell - 2 * g}px`;
-    if (it.kind === 'stairs') {
-      const steps = Array.from({ length: STEPS }, (_, i) => `<i class="step" style="top:${(i * 100) / STEPS}%;height:${100 / STEPS}%;transform:translateZ(${Math.round(((i + 1) * GAP) / STEPS)}px)"></i>`).join('');
-      return `<div class="r3d stairs" data-hroom="${esc(it.id)}" style="${box}">${steps}</div>`;
-    }
     const st = roomStatus(it.cat);
     const due = st.overdue + st.dueToday;
+    if (it.kind === 'stairs') {
+      // A staircase is its own "room" with tasks: steps glow in its status colour, with name and badge.
+      const steps = Array.from({ length: STEPS }, (_, i) => `<i class="step" style="top:${(i * 100) / STEPS}%;height:${100 / STEPS}%;transform:translateZ(${Math.round(((i + 1) * GAP) / STEPS)}px)"></i>`).join('');
+      const nameW = it.w * cell + 24 - (due ? 22 : 0);
+      return `<div class="r3d stairs${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">${steps}
+        <span class="lbl" title="${esc(it.cat)}"><span class="lbl-t" style="max-width:${Math.max(30, nameW)}px">${esc(it.cat)}</span>${due ? `<b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
+      </div>`;
+    }
     // Plain glowing name (no icon, for the clean hologram look), cut with "…" if wider than the room.
     const maxW = it.w * cell - 2 * g - (due ? 22 : 0);
     // Rooms too small for a readable name show just their due badge (the name appears when tapped).
@@ -283,7 +290,7 @@ export function createHouse(app) {
 
   function panelHTML() {
     const it = selected && H().items.find((i) => i.id === selected);
-    return it && it.kind === 'room' ? roomPanelHTML(it) : attentionHTML();
+    return it && it.cat ? roomPanelHTML(it) : attentionHTML();
   }
 
   function roomCardHead(it, st, closeBtn) {
@@ -313,7 +320,7 @@ export function createHouse(app) {
     const seen = new Set();
     const rooms = [];
     for (const it of h.items) {
-      if (it.kind !== 'room' || seen.has(it.cat)) continue;
+      if (!it.cat || seen.has(it.cat)) continue;
       seen.add(it.cat);
       rooms.push({ it, st: roomStatus(it.cat) });
     }
@@ -388,7 +395,7 @@ export function createHouse(app) {
     } else if (el.hasAttribute('data-haddtask')) app.openEditor();
     else if (el.hasAttribute('data-hrename')) {
       const it = selected && H().items.find((i) => i.id === selected);
-      if (it && it.kind === 'room') {
+      if (it && it.cat) {
         const name = prompt(t('renamePrompt', { r: it.cat }), it.cat);
         if (name !== null && app.renameRoom(it.cat, name)) renderFocus('[data-hrename]');
       }
@@ -426,7 +433,7 @@ export function createHouse(app) {
     const room = hit && hit.closest('[data-hroom]');
     if (room) {
       const it = H().items.find((i) => i.id === room.dataset.hroom);
-      if (it && it.kind === 'room') select(it.id);
+      if (it && it.cat) select(it.id);
     }
   };
   window.addEventListener('pointerup', endSpin);
@@ -444,6 +451,36 @@ export function createHouse(app) {
    * Make sure a placed room exists in Rooms & categories even if no task uses it (any more) —
    * otherwise it couldn't be renamed or deleted there once its tasks are cleared.
    */
+  /**
+   * Every staircase is its own "room" (so it can have tasks), and they always stay separate: unnamed
+   * ones get "Stairs <floor>", and two staircases never share a name (" 2", " 3" …). A name only
+   * counts as taken if another item in the house uses it — an unplaced category with that name
+   * (e.g. after "Start over") is reused, so its tasks come back. `avoid` is a name being deleted.
+   */
+  function nameStairs(avoid) {
+    const h = H();
+    if (!h || !h.items) return;
+    let changed = false;
+    const unique = (base, it) => {
+      const taken = new Set(h.items.filter((o) => o !== it && o.cat).map((o) => o.cat));
+      if (avoid) taken.add(avoid);
+      let name = base;
+      for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+      return name;
+    };
+    const seen = new Set();
+    for (const it of h.items) {
+      if (it.kind !== 'stairs') continue;
+      if (!it.cat || seen.has(it.cat)) {
+        it.cat = unique(it.cat || `${t('stairs')} ${floorName(it.floor)}`.trim().slice(0, 36), it);
+        changed = true;
+      }
+      seen.add(it.cat);
+      ensureRoom(it.cat);
+    }
+    if (changed) app.save();
+  }
+
   function ensureRoom(name) {
     const db = app.db();
     if (name && !db.rooms[name]) db.rooms[name] = {};
@@ -469,7 +506,8 @@ export function createHouse(app) {
     };
 
     // The user's rooms that are actual rooms (Garden, Finances, Pets … stay off the plan).
-    const rooms = app.allRooms().map((name) => ({ name, type: kindOf(name) })).filter((r) => r.type);
+    const rooms = app.allRooms().filter((name) => !STAIR_NAME.test(name))
+      .map((name) => ({ name, type: kindOf(name) })).filter((r) => r.type);
     // Floors that would stay empty get typical rooms.
     for (const f of floors) {
       if (rooms.some((r) => floorFor(r.type) === f)) continue;
@@ -519,9 +557,10 @@ export function createHouse(app) {
     house.w = best.trial.w;
     house.h = best.trial.h;
     house.items = best.trial.items;
-    for (const it of house.items) if (it.kind === 'room') ensureRoom(it.cat);
+    for (const it of house.items) if (it.cat) ensureRoom(it.cat);
     house.items = house.items.filter((i) => i.id !== 'landing'); // only reserved the space
     db.house = house;
+    nameStairs();
     floorSel = 'all';
     selected = null;
     app.save();
@@ -564,8 +603,8 @@ export function createHouse(app) {
   }
 
   function planItemHTML(it, cell, ghost) {
-    const label = it.kind === 'stairs' ? `🪜 ${t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim();
-    const color = it.kind === 'stairs' ? COL.wood : app.roomMeta(it.cat).color;
+    const label = it.kind === 'stairs' ? `🪜 ${it.cat || t('stairs')}` : `${app.roomMeta(it.cat).icon || ''} ${it.cat}`.trim();
+    const color = app.roomMeta(it.cat || t('stairs')).color;
     const cls = ['pitem', it.kind, ghost ? 'ghost' : '', it.id === editSel ? 'sel' : '', !ghost && overlaps(it) ? 'overlap' : ''].filter(Boolean).join(' ');
     // Real items are focusable: Enter/Space selects, arrow keys move, Shift+arrows resize.
     const a11y = ghost ? '' : ` data-pitem="${esc(it.id)}" tabindex="0" role="button" aria-pressed="${it.id === editSel}" aria-label="${esc(label)}"`;
@@ -579,7 +618,7 @@ export function createHouse(app) {
     if (!h.floors.some((f) => f.id === editFloor)) editFloor = h.floors[0] && h.floors[0].id;
     const fi = h.floors.findIndex((f) => f.id === editFloor);
     const floor = h.floors[fi];
-    if (!floor) { dlg.close(); return; }
+    if (!floor) { closeEditor(); return; }
     const cell = cellPx();
     const below = fi > 0 ? h.items.filter((i) => i.floor === h.floors[fi - 1].id) : [];
     const mine = h.items.filter((i) => i.floor === editFloor);
@@ -621,7 +660,7 @@ export function createHouse(app) {
       </div>` : ''}
       ${sel && sel.kind === 'room' ? `<div class="h-selpanel">
         <label class="field"><span>${esc(t('otherRoom'))}</span>
-          <select id="eRoomCat">${(app.allRooms().includes(sel.cat) ? app.allRooms() : [sel.cat, ...app.allRooms()])
+          <select id="eRoomCat">${roomChoices(sel.cat)
     .map((n) => `<option${n === sel.cat ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       </div>` : ''}
       <button type="button" class="text-btn h-startover" data-estartover>${esc(t('startOver'))}</button>`;
@@ -636,7 +675,6 @@ export function createHouse(app) {
   function selBarHTML(sel) {
     if (!sel) return `<div class="h-selbar empty"><span>${esc(t('selectHint'))}</span></div>`;
     const remove = `<button type="button" class="icon-btn h-del" data-eremove aria-label="${esc(t('removeFromHouse'))}" title="${esc(t('removeFromHouse'))}">🗑️</button>`;
-    if (sel.kind === 'stairs') return `<div class="h-selbar" style="--c:${COL.wood}"><span class="h-selname">🪜 ${esc(t('stairs'))}</span>${remove}</div>`;
     const { icon, color } = app.roomMeta(sel.cat);
     return `<div class="h-selbar" style="--c:${color}">
       <label class="field grow"><span>${esc(selBarLabel(icon))}</span>
@@ -646,17 +684,25 @@ export function createHouse(app) {
     </div>`;
   }
 
-  /** Would renaming the selected room to this name merge it into an existing room (and ask first)? */
+  /** Is this name used by a staircase on the plan? (Staircases never share their name.) */
+  const usedByStairs = (name) => H().items.some((i) => i.kind === 'stairs' && i.cat === name);
+  /** Rooms the "show a different room here" choice offers: all except other staircases' names. */
+  const roomChoices = (current) => [...new Set([current, ...app.allRooms()])]
+    .filter((n) => n === current || !usedByStairs(n))
+    .sort((a, b) => a.localeCompare(b));
+
+  /** Would renaming the selected room to this name show a dialog (merge question or refusal)? */
   function renameWouldMerge(value) {
     const it = H().items.find((i) => i.id === editSel);
     const to = String(value || '').trim().slice(0, 40);
-    return !!(it && it.kind === 'room' && to && to !== it.cat && app.allRooms().includes(to));
+    // Either the merge question or the "staircases stay separate" message would pop up.
+    return !!(it && it.cat && to && to !== it.cat && (api.stairConflict(it.cat, to) || app.allRooms().includes(to)));
   }
 
   /** Rename the selected room everywhere from the editor's name field (patches the DOM, no rebuild). */
   function commitRoomName(input) {
     const it = H().items.find((i) => i.id === editSel);
-    if (!it || it.kind !== 'room') return;
+    if (!it || !it.cat) return;
     const name = app.renameRoom(it.cat, input.value);
     if (!name) { input.value = it.cat; return; } // empty, unchanged or merge cancelled
     // renameRoom already updated the items (cat === name). Refresh every box of this room on the plan —
@@ -680,7 +726,7 @@ export function createHouse(app) {
     }
     const select = body.querySelector('#eRoomCat');
     if (select) {
-      select.innerHTML = app.allRooms().map((n) => `<option${n === name ? ' selected' : ''}>${esc(n)}</option>`).join('');
+      select.innerHTML = roomChoices(name).map((n) => `<option${n === name ? ' selected' : ''}>${esc(n)}</option>`).join('');
     }
   }
 
@@ -694,7 +740,7 @@ export function createHouse(app) {
     if (!spot) { editMsg = t('noFreeSpace'); renderEditor(); return false; }
     const it = { id: uid(), floor: editFloor, kind, cat: cat || '', x: spot.x, y: spot.y, w, h: hh };
     h.items.push(it);
-    if (kind === 'room') ensureRoom(cat);
+    if (kind === 'room') ensureRoom(cat); else nameStairs();
     editSel = it.id;
     picking = false;
     app.save();
@@ -705,6 +751,7 @@ export function createHouse(app) {
   function addNewRoomFromInput() {
     const input = body.querySelector('#eNewRoom');
     const name = (input && input.value.trim().slice(0, 40)) || '';
+    if (name && usedByStairs(name)) { editMsg = t('stairsSeparate'); renderEditor(); return; }
     if (name) place('room', name); // the room is only created if it could be placed
   }
 
@@ -725,7 +772,7 @@ export function createHouse(app) {
       h.items = h.items.filter((i) => i.floor !== editFloor);
       h.floors = h.floors.filter((f) => f.id !== editFloor);
       editSel = null;
-      if (!h.floors.length) { app.save(); dlg.close(); return; }
+      if (!h.floors.length) { app.save(); closeEditor(); return; }
     } else if (d.esize) {
       const [dim, step] = d.esize.split(',');
       const max = dim === 'w' ? MAX_W : MAX_H;
@@ -734,14 +781,14 @@ export function createHouse(app) {
       for (const it of h.items) {
         if (dim === 'w') { it.w = Math.min(it.w, h.w); it.x = Math.min(it.x, h.w - it.w); } else { it.h = Math.min(it.h, h.h); it.y = Math.min(it.y, h.h - it.h); }
       }
-    } else if (el.hasAttribute('data-eaddroom')) { picking = !picking; } else if (el.hasAttribute('data-eaddstairs')) { place('stairs'); return; } else if (d.epick) { place('room', d.epick); return; } else if (el.hasAttribute('data-epicknew')) { addNewRoomFromInput(); return; } else if (el.hasAttribute('data-eremove')) {
+    } else if (el.hasAttribute('data-eaddroom')) { picking = !picking; } else if (el.hasAttribute('data-eaddstairs')) { place('stairs'); return; } else if (d.epick) { if (usedByStairs(d.epick)) { editMsg = t('stairsSeparate'); } else { place('room', d.epick); return; } } else if (el.hasAttribute('data-epicknew')) { addNewRoomFromInput(); return; } else if (el.hasAttribute('data-eremove')) {
       h.items = h.items.filter((i) => i.id !== editSel);
       editSel = null;
     } else if (el.hasAttribute('data-estartover')) {
       if (!confirm(t('confirmStartOver'))) return;
       app.db().house = emptyHouse();
       app.save();
-      dlg.close();
+      closeEditor();
       return;
     }
     app.save();
@@ -764,6 +811,7 @@ export function createHouse(app) {
     if (e.target.id === 'eRoomName') { commitRoomName(e.target); return; }
     if (e.target.id !== 'eRoomCat') return;
     const it = H().items.find((i) => i.id === editSel);
+    if (it && usedByStairs(e.target.value)) { alert(t('stairsSeparate')); renderEditor(); return; }
     if (it) { it.cat = e.target.value; ensureRoom(it.cat); }
     app.save();
     renderEditor();
@@ -851,18 +899,48 @@ export function createHouse(app) {
   body.addEventListener('pointerup', endPlanDrag);
   body.addEventListener('pointercancel', endPlanDrag);
 
+  /** Close the editor and redraw the Home tab right away (the 'close' event can arrive late). */
+  function closeEditor() {
+    if (dlg.open) dlg.close();
+    pdrag = null;
+    app.render();
+  }
   dlg.addEventListener('close', () => { pdrag = null; app.render(); });
+  // "Fertig" and taps on the backdrop close the dialog via the app's shared handler (registered
+  // earlier, so it has already run): redraw here too instead of waiting for the 'close' event.
+  dlg.addEventListener('click', (e) => {
+    if (!dlg.open && (e.target === dlg || e.target.closest('[data-close]'))) closeEditor();
+  });
 
   /* ---------- hooks for the rest of the app ---------- */
 
-  return {
+  const api = {
     viewHTML,
     subtitle,
     onClick,
     /** Room of the selected house room — default category for a new task. */
-    selectedCat: () => { const it = selected && H().items.find((i) => i.id === selected); return it && it.kind === 'room' ? it.cat : ''; },
+    selectedCat: () => { const it = selected && H().items.find((i) => i.id === selected); return (it && it.cat) || ''; },
     renameCat(from, to) { for (const it of H().items) if (it.cat === from) it.cat = to; },
-    removeCat(name) { H().items = H().items.filter((it) => it.cat !== name); },
+    /** A deleted room leaves the plan; a staircase stays (it's part of the house) and gets a fresh name. */
+    removeCat(name) {
+      const h = H();
+      h.items = h.items.filter((it) => it.kind === 'stairs' || it.cat !== name);
+      for (const it of h.items) if (it.kind === 'stairs' && it.cat === name) it.cat = '';
+      nameStairs(name);
+    },
+    /** Name unnamed staircases (older data) so each has its own tasks; call once at startup. */
+    init: () => nameStairs(),
+    /**
+     * Would renaming `from` to `to` join a staircase with another item (and so mix their tasks)?
+     * Staircases always stay separate, so such renames are refused.
+     */
+    stairConflict(from, to) {
+      const items = H().items;
+      const usedByStairs = (n) => items.some((i) => i.kind === 'stairs' && i.cat === n);
+      const usedByAny = (n) => items.some((i) => i.cat === n);
+      return !!to && to !== from && (usedByStairs(to) || (usedByStairs(from) && usedByAny(to)));
+    },
     isDragging: () => !!(spin && spin.moved) || !!pdrag,
   };
+  return api;
 }

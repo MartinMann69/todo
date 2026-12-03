@@ -1,7 +1,7 @@
 // Service worker: makes the app work offline.
 // Strategy: network first (so updates show up right away), cached copy when offline
 // or when the network is too slow.
-const CACHE = 'todo-v9';
+const CACHE = 'todo-v10';
 const ASSETS = [
   './',
   './index.html',
