@@ -266,21 +266,24 @@ export function createHouse(app) {
     const due = st.overdue + st.dueToday;
     if (it.kind === 'stairs') {
       // A staircase is its own "room" with tasks: steps glow in its status colour, with name and badge.
-      // Drawn as a run of solid steps (tread + riser) rising towards +y, then turned to its direction.
+      // Drawn as a diagonal run of floating glass blocks (each step a small box), rising towards +y,
+      // then turned to its direction.
       const dir = it.dir || 'S';
       const sideways = dir === 'E' || dir === 'W';
       const run = (sideways ? it.w : it.h) * cell;    // length of the run
       const across = (sideways ? it.h : it.w) * cell; // width of the steps
       const depth = run / STEPS;
+      const thick = Math.round(GAP / STEPS * 0.55);  // block height: leaves a gap to the next block
+      const faces = '<i class="sf st"></i><i class="sf sb"></i><i class="sf sn"></i><i class="sf ss"></i><i class="sf sw"></i><i class="sf se"></i>';
       const steps = Array.from({ length: STEPS }, (_, i) => {
-        const z0 = Math.round((i * GAP) / STEPS);
-        const z1 = Math.round(((i + 1) * GAP) / STEPS);
-        return `<i class="step" style="top:${(i * depth).toFixed(1)}px;height:${depth.toFixed(1)}px;transform:translateZ(${z1}px)"></i>`
-          + `<i class="riser" style="top:${(i * depth).toFixed(1)}px;height:${z1 - z0}px;transform:translateZ(${z0}px) rotateX(90deg)"></i>`;
-      }).join('');
+        const z = Math.round(((i + 1) * GAP) / STEPS);
+        return `<i class="sbox" style="top:${(i * depth).toFixed(1)}px;height:${(depth * 1.15).toFixed(1)}px;transform:translateZ(${z}px)">${faces}</i>`;
+      }).join('')
+        // Two slanted side rails (thin boxes) carry the blocks, so the climb reads as one angled flight.
+        + ['calc(12% - 5px)', 'calc(88% + 1px)'].map((left) => `<i class="sbox rail" style="left:${left};height:${Math.hypot(run, GAP).toFixed(1)}px;transform:rotateX(${(Math.atan2(GAP, run) * 180 / Math.PI).toFixed(2)}deg)">${faces}</i>`).join('');
       const nameW = it.w * cell + 24 - (due ? 22 : 0);
       return `<div class="r3d stairs${it.id === selected ? ' sel' : ''}" data-hroom="${esc(it.id)}" style="${box};--c:${floorColor(it, st)}">
-        <div class="stair-run" style="width:${across}px;height:${run}px;transform:translate(-50%, -50%) rotateZ(${DIR_TURN[dir]}deg)">${steps}</div>
+        <div class="stair-run" style="width:${across}px;height:${run}px;--t:${thick}px;transform:translate(-50%, -50%) rotateZ(${DIR_TURN[dir]}deg)">${steps}</div>
         <span class="lbl" title="${esc(it.cat)}"><span class="lbl-t" style="max-width:${Math.max(30, nameW)}px">${esc(it.cat)}</span>${due ? `<b class="${st.overdue ? 'late' : ''}">${due}</b>` : ''}</span>
       </div>`;
     }
